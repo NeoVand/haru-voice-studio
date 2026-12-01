@@ -12,11 +12,99 @@ interface PlayedFrame {
 	finite: boolean;
 	peak: number;
 	rms: number;
+	duration: number;
 	scheduled: number;
 	received: number;
 }
 declare global {
 	interface Window { haruPlayback: PlayedFrame[] }
+}
+
+function capturePlayback() {
+	window.haruPlayback = [];
+	// Forward calls with their original node as the receiver below.
+	// eslint-disable-next-line @typescript-eslint/unbound-method
+	const start = AudioBufferSourceNode.prototype.start;
+	AudioBufferSourceNode.prototype.start = function (...args) {
+		const buffer = this.buffer;
+		if (buffer?.sampleRate === 24000 && buffer.length >= 3200 && buffer.length <= 3840) {
+			const samples = buffer.getChannelData(0);
+			const received = this.context.currentTime;
+			window.haruPlayback.push({
+				samples: samples.length,
+				duration: buffer.duration,
+				scheduled: Math.max(args[0] ?? received, received),
+				received,
+				rms: Math.sqrt(samples.reduce((sum, value) => sum + value * value, 0) / samples.length),
+				finite: samples.every(Number.isFinite),
+				peak: samples.reduce((peak, value) => Math.max(peak, Math.abs(value)), 0)
+			});
+		}
+		return start.apply(this, args);
+	};
+}
+
+function measurePlayback(frames: PlayedFrame[]) {
+	const gaps = [];
+	const arrivalIntervals: number[] = [];
+	let voicedGapsOver5Ms = 0;
+	let voicedGapSeconds = 0;
+	let nativeFrames = 0;
+	let minSamples = Infinity;
+	let maxSamples = 0;
+	let audioSeconds = 0;
+	const ms = (seconds: number) => Math.round(seconds * 100_000) / 100;
+
+	for (let i = 0; i < frames.length; i++) {
+		const current = frames[i];
+		if (current.samples === 3200) nativeFrames++;
+		minSamples = Math.min(minSamples, current.samples);
+		maxSamples = Math.max(maxSamples, current.samples);
+		audioSeconds += current.duration;
+		if (i === 0) continue;
+
+		const previous = frames[i - 1];
+		const previousEnd = previous.scheduled + previous.duration;
+		const arrivalInterval = current.received - previous.received;
+		if (i > 10) arrivalIntervals.push(1000 * arrivalInterval);
+		const gap = current.scheduled - previousEnd;
+		if (gap <= 0.005 + 1e-9) continue;
+
+		const voiced = Math.min(previous.rms, current.rms) > 0.002;
+		if (voiced) {
+			voicedGapsOver5Ms++;
+			voicedGapSeconds += gap;
+		}
+		// The signed remaining time distinguishes late PCM from a deliberate scheduling pause.
+		gaps.push({
+			frame: i + 1,
+			gapMs: ms(gap),
+			voiced,
+			previousRms: Number(previous.rms.toPrecision(6)),
+			currentRms: Number(current.rms.toPrecision(6)),
+			receivedIntervalMs: ms(arrivalInterval),
+			previousLeadMs: ms(previous.scheduled - previous.received),
+			leadMs: ms(current.scheduled - current.received),
+			remainingAtArrivalMs: ms(previousEnd - current.received),
+			previousSamples: previous.samples,
+			samples: current.samples,
+			previousDurationMs: ms(previous.duration),
+			durationMs: ms(current.duration)
+		});
+	}
+	arrivalIntervals.sort((a, b) => a - b);
+	return {
+		nativeFrames,
+		expandedFrames: frames.length - nativeFrames,
+		minSamples: frames.length ? minSamples : 0,
+		maxSamples,
+		audioDurationMs: ms(audioSeconds),
+		voicedGapsOver5Ms,
+		voicedGapMs: Math.round(1000 * voicedGapSeconds),
+		warmArrivalP50Ms: arrivalIntervals[Math.floor(arrivalIntervals.length * 0.5)],
+		warmArrivalP95Ms: arrivalIntervals[Math.floor(arrivalIntervals.length * 0.95)],
+		gapsOver5Ms: gaps
+	};
 }
 
 const args = process.argv.slice(2);
@@ -69,27 +157,7 @@ try {
 		externalRequests.push(request.method() + ' ' + target.origin + target.pathname);
 		await route.abort();
 	});
-	await page.addInitScript(() => {
-		window.haruPlayback = [];
-		// Forward calls with their original node as the receiver below.
-		// eslint-disable-next-line @typescript-eslint/unbound-method
-		const start = AudioBufferSourceNode.prototype.start;
-		AudioBufferSourceNode.prototype.start = function (...args) {
-			const buffer = this.buffer;
-			if (buffer?.sampleRate === 24000 && buffer.length === 3200) {
-				const samples = buffer.getChannelData(0);
-				window.haruPlayback.push({
-					samples: samples.length,
-					scheduled: args[0] ?? this.context.currentTime,
-					received: this.context.currentTime,
-					rms: Math.sqrt(samples.reduce((sum, value) => sum + value * value, 0) / samples.length),
-					finite: samples.every(Number.isFinite),
-					peak: samples.reduce((peak, value) => Math.max(peak, Math.abs(value)), 0)
-				});
-			}
-			return start.apply(this, args);
-		};
-	});
+	await page.addInitScript(capturePlayback);
 	await page.goto(url, { waitUntil: 'networkidle' });
 	const adapter = await page.evaluate(async () => {
 		const gpu = await navigator.gpu?.requestAdapter();
@@ -129,27 +197,12 @@ try {
 		await page.getByRole('button', { name: 'Transcript', exact: true }).click();
 		const transcript = await page.getByRole('dialog').locator('.reading').innerText();
 		assert.ok(transcript.trim(), 'Haru did not emit any speech text.');
-		// Compare actual Web Audio start times with the end of the preceding block.
-		// Quiet-to-voice transitions are excluded so intentional pauses are not counted as gaps inside speech.
-		const gaps: number[] = [];
-		const arrivalIntervals: number[] = [];
-		for (let i = 1; i < frames.length; i++) {
-			const previous = frames[i - 1];
-			const current = frames[i];
-			const gapMs = 1000 * (current.scheduled - previous.scheduled - previous.samples / 24000);
-			if (gapMs > 5 && Math.min(previous.rms, current.rms) > 0.002) gaps.push(gapMs);
-			if (i > 10) arrivalIntervals.push(1000 * (current.received - previous.received));
-		}
-		arrivalIntervals.sort((a, b) => a - b);
 		console.log(JSON.stringify({
 			gpu: adapter.vendor,
 			frames: frameLimit,
 			transcript,
 			cached: checkCachedWeights,
-			voicedGapsOver5Ms: gaps.length,
-			voicedGapMs: Math.round(gaps.reduce((sum, gap) => sum + gap, 0)),
-			warmArrivalP50Ms: arrivalIntervals[Math.floor(arrivalIntervals.length * 0.5)],
-			warmArrivalP95Ms: arrivalIntervals[Math.floor(arrivalIntervals.length * 0.95)]
+			...measurePlayback(frames)
 		}, null, 2));
 	}
 	if (hosted) {

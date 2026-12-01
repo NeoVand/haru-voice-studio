@@ -38,7 +38,7 @@ describe('speech playout', () => {
 	it('does not mistake first-use GPU compilation for steady-state playback latency', () => {
 		const clock = new PlayoutClock();
 		clock.schedule(0, duration, 0);
-		clock.schedule(1.8, duration, 0);
+		clock.schedule(1.8, duration, 0.0012);
 		const firstWord = clock.schedule(3.8, duration, 0.1);
 		expect(firstWord.start - 3.8).toBeLessThan(0.25);
 		for (let n = 1; n <= 20; n++) {
@@ -49,14 +49,42 @@ describe('speech playout', () => {
 		}
 	});
 
-	it('rebuilds the buffer once after a long stall and counts the audible interruption', () => {
+	it('resumes an interrupted word promptly without imposing a second rebuffer delay', () => {
 		const clock = new PlayoutClock();
 		clock.schedule(0, duration, 0.15);
 		const recovery = clock.schedule(0.56, duration, 0.1);
 		expect(recovery.health.gaps).toBe(1);
-		expect(recovery.health.lastGapMs).toBeGreaterThan(300);
+		expect(recovery.start - 0.56).toBeLessThan(0.02);
+		expect(recovery.health.lastGapMs).toBeCloseTo(222, 0);
 		const following = clock.schedule(0.72, duration, 0.2);
-		expect(following.start).toBeCloseTo(recovery.start + duration, 8);
-		expect(following.health.gaps).toBe(1);
+		expect(following.start - 0.72).toBeLessThan(0.02);
+	});
+
+	it('keeps a long voiced passage contiguous when the GPU steadily produces 149 ms frames', () => {
+		const clock = new PlayoutClock();
+		let end = 0;
+		let extended = 0;
+		for (let i = 0; i < 140; i++) {
+			let extension = 0;
+			const frame = clock.schedule(i * 0.149, duration, 0.12, seconds => {
+				extended++;
+				extension = Math.round(seconds * 24_000) / 24_000;
+				return extension;
+			});
+			if (i) expect(frame.start).toBeCloseTo(end, 8);
+			expect(frame.health.gaps).toBe(0);
+			end = frame.start + duration + extension;
+		}
+		expect(extended).toBeGreaterThan(100);
+	});
+
+	it('leaves speech unmodified at real-time speed', () => {
+		const clock = new PlayoutClock();
+		for (let i = 0; i < 100; i++) {
+			const frame = clock.schedule(i * duration, duration, 0.12, () => {
+				throw new Error('Unexpected time scaling at native speed.');
+			});
+			expect(frame.health.gaps).toBe(0);
+		}
 	});
 });

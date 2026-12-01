@@ -1,4 +1,5 @@
 import { PlayoutClock } from './playout';
+import { extendSpeechBlock } from './speech-stretch';
 import captureModule from './capture.worklet?worker&url';
 
 export const SAMPLE_RATE = 24_000;
@@ -115,12 +116,16 @@ export class DuplexAudio {
 
 	play(samples: Float32Array, rms: number) {
 		if (this.ended || !samples.length) return;
-		const buffer = this.context.createBuffer(1, samples.length, SAMPLE_RATE);
-		buffer.getChannelData(0).set(samples);
+		let rendered = samples;
+		const { start, health } = this.playout.schedule(this.context.currentTime, samples.length / SAMPLE_RATE, rms, (seconds) => {
+			rendered = extendSpeechBlock(samples, Math.round(seconds * SAMPLE_RATE));
+			return (rendered.length - samples.length) / SAMPLE_RATE;
+		});
+		const buffer = this.context.createBuffer(1, rendered.length, SAMPLE_RATE);
+		buffer.getChannelData(0).set(rendered);
 		const source = this.context.createBufferSource();
 		source.buffer = buffer;
 		source.connect(this.gain);
-		const { start, health } = this.playout.schedule(this.context.currentTime, buffer.duration, rms);
 		source.start(start);
 		this.lastPlayback = source;
 		source.onended = () => {
