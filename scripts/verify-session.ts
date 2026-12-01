@@ -105,9 +105,14 @@ try {
 		assert.ok(frames.every((frame) => frame.finite), 'PCM contains non-finite values');
 		assert.ok(frames.some((frame) => frame.peak > 0), 'The generated audio is entirely zero');
 		assert.deepEqual(externalRequests, [], 'Unexpected network requests');
-		await page.getByText('Session trace', { exact: true }).waitFor();
+		await page.getByRole('slider', { name: 'Session trace position' }).waitFor();
+		// By the third live frame the worker has supplied both acoustic streams and a hidden-state sample.
+		await page.waitForFunction(() => {
+			const streams = document.querySelector('canvas[data-streams]')?.getAttribute('data-streams');
+			return ['inputLatent', 'outputLatent', 'hidden'].every((name) => streams?.includes(name));
+		});
 		await page.getByRole('button', { name: 'Transcript', exact: true }).click();
-		const transcript = await page.locator('.transcript-body p').innerText();
+		const transcript = await page.getByRole('dialog').locator('.reading').innerText();
 		assert.ok(transcript.trim(), 'Haru did not emit any speech text.');
 		console.log(JSON.stringify({ gpu: adapter.vendor, frames, transcript, cached: checkCachedWeights }, null, 2));
 	}

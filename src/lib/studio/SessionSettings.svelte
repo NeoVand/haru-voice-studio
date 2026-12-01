@@ -115,32 +115,32 @@
 </dialog>
 
 <style>
-	dialog { position: fixed; box-sizing: border-box; padding: 0; width: min(510px, calc(100vw - 28px)); max-height: min(780px, calc(100dvh - 48px)); background: #f6f7fa; border: 1px solid #c8cfda; border-radius: 13px; color: var(--ink); box-shadow: 0 22px 90px #22293a36; overflow: hidden; }
-	dialog::backdrop { background: rgba(20,26,44,.31); backdrop-filter: blur(4px); }
+	dialog { position: fixed; box-sizing: border-box; padding: 0; width: min(510px, calc(100vw - 28px)); max-height: min(780px, calc(100dvh - 48px)); background: var(--surface); border: 1px solid #51605a; border-radius: 9px; font-family: var(--sans); color: var(--ink); box-shadow: 0 25px 100px #0008; overflow: hidden; }
+	dialog::backdrop { background: rgba(3,10,13,.73); backdrop-filter: blur(7px); }
 	.dialog-shell { display: flex; flex-direction: column; max-height: min(778px, calc(100dvh - 50px)); }
 	header { display: flex; justify-content: space-between; align-items: flex-start; gap: 18px; padding: 27px 28px 21px; }
-	h2 { font-size: 29px; font-weight: 550; letter-spacing: -.05em; margin: 0; line-height: 1.15; }
+	h2 { font: 400 26px/1 var(--sans); letter-spacing: -.035em; margin: 0; line-height: 1.15; }
 	header p { font-size: 13px; color: var(--muted); margin: 5px 0 0; }
-	.icon-button { width: 30px; height: 30px; display: grid; place-items: center; background: #e9ecf2; border: 0; border-radius: 50%; color: #454d5c; cursor: pointer; }
-	nav { display: flex; margin: 0 28px 14px; padding: 3px; border: 1px solid var(--rule); border-radius: 10px; background: #e9ecf2; gap: 2px; flex-shrink: 0; }
-	nav button { flex: 1; padding: 8px 5px; border-radius: 7px; border: 0; background: none; font: inherit; color: #546070; font-size: 13px; cursor: pointer; }
-	nav button.selected { background: white; color: var(--ink); font-weight: 650; box-shadow: 0 1px 3px #1b254414; }
+	.icon-button { width: 30px; height: 30px; display: grid; place-items: center; background: var(--inset-surface); border: 0; border-radius: 50%; color: var(--ink); cursor: pointer; }
+	nav { display: flex; margin: 0 28px 14px; padding: 3px; border: 1px solid var(--rule); border-radius: 10px; background: var(--inset-surface); gap: 2px; flex-shrink: 0; }
+	nav button { flex: 1; padding: 8px 5px; border-radius: 7px; border: 0; background: none; font: inherit; color: var(--muted); font-size: 13px; cursor: pointer; }
+	nav button.selected { background: #2c3c3d; color: var(--ink); font-weight: 650; box-shadow: 0 1px 3px #0002; }
 	form { display: flex; flex-direction: column; min-height: 0; }
 	.fields { padding: 7px 28px 24px; overflow: auto; display: flex; flex-direction: column; gap: 18px; }
 	.fields label { display: flex; flex-direction: column; gap: 7px; font-size: 13px; font-weight: 590; }
-	input:not([type=checkbox], [type=range]), select, textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 14px; font-weight: 440; color: var(--ink); border-radius: 8px; border: 1px solid #cbd1dc; background: #fff; padding: 9px 10px; }
+	input:not([type=checkbox], [type=range]), select, textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 14px; font-weight: 440; color: var(--ink); border-radius: 9px; border: 1px solid var(--rule); background: var(--inset-surface); padding: 9px 10px; }
 	textarea { resize: vertical; min-height: 55px; }
 	input:disabled, button:disabled { opacity: .5; }
 	.two { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; }
 	.number-field small { display: block; margin-top: 6px; }
 	.fields small { font-weight: 420; color: var(--muted); font-size: 12px; line-height: 1.5; }
 	.range-label { display: flex; justify-content: space-between; align-items: center; }
-	output { color: var(--iris); font-size: 12px; font-variant-numeric: tabular-nums; }
-	input[type=range] { accent-color: var(--iris); width: 100%; margin: 5px 0; }
+	output { color: var(--accent); font-size: 12px; font-variant-numeric: tabular-nums; }
+	input[type=range] { accent-color: var(--accent); width: 100%; margin: 5px 0; }
 	.fields label.toggle { display: flex; flex-direction: row; justify-content: space-between; align-items: center; }
-	.toggle input { appearance: none; width: 32px; height: 19px; background: #c5cbd6; border-radius: 20px; position: relative; cursor: pointer; margin: 0; }
-	.toggle input:before { content: ''; width: 13px; height: 13px; border-radius: 100%; background: #fff; position: absolute; left: 3px; top: 3px; }
-	.toggle input:checked { background: var(--iris); }
+	.toggle input { appearance: none; width: 32px; height: 19px; background: #4d5e5c; border-radius: 20px; position: relative; cursor: pointer; margin: 0; }
+	.toggle input:before { content: ''; width: 13px; height: 13px; border-radius: 100%; background: #e3e8dc; position: absolute; left: 3px; top: 3px; }
+	.toggle input:checked { background: var(--accent); }
 	.toggle input:checked:before { left: 16px; }
 	details, .line { border-top: 1px solid var(--rule); }
 	summary { list-style: none; display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 600; cursor: pointer; padding-top: 14px; }
@@ -149,8 +149,8 @@
 	.detail-fields { display: flex; flex-direction: column; gap: 14px; margin-top: 16px; }
 	footer { border-top: 1px solid var(--rule); padding: 15px 28px 18px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 	footer button { font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
-	.save { background: var(--iris); color: white; border: none; border-radius: 7px; padding: 11px 17px; }
-	.save:hover { background: #3825a7; }
+	.save { background: #c5ccba; color: #101917; border: none; border-radius: 7px; padding: 11px 17px; }
+	.save:hover { background: #dee3d5; }
 	.reset { border: none; color: var(--muted); background: transparent; padding: 8px 0; }
 	@media(max-width: 480px) { header { padding: 21px 18px 18px; } nav { margin-left: 18px; margin-right: 18px; } .fields { padding-left: 18px; padding-right: 18px; } footer { padding: 14px 18px; } }
 </style>

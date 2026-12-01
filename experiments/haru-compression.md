@@ -24,7 +24,17 @@ At five trits per byte with one FP16 scale per 128 values, weights and scales re
 
 There is also a lossless saving in the 7,753,623,636-byte browser export. I compared the tied input and output vocabulary tensors in the two ONNX graphs. Their codes, scales and zero points contain **735,027,200 identical bytes**. The studio now downloads the 635,699,200-byte codes file once and serves it to both graphs from browser storage. This brings a clean cached-mode download to **7.118 GB**, with exactly the same weights and arithmetic. Another 99,328,000 duplicate bytes sit inside two larger files and could be removed by repackaging. The direct streaming fallback can still transfer the full export.
 
-## A real ternary browser experiment
+## Lossless model downloads
+
+I measured Zstandard level 3 over every file in the same browser export, counting the shared vocabulary shard once. Plain compression yields **6,183,570,744 bytes**. A reversible transform on the three large audio payloads brings the total down to **5,975,263,995 bytes**, about **1.143 GB** below today's cached-mode download. For each 1 MiB audio block, place even-positioned bytes first and odd-positioned bytes second, then compress the block as its own Zstandard frame. Decompressing each frame and interleaving the halves restored the original full SHA-256 hashes of the encoder, decoder and head. Their combined payload shrank from 2,101,569,024 to 1,423,817,564 bytes. This benchmark measures transfer bytes. A shipping loader would need to undo the transform and decompress in bounded memory, and still allocate the original tensors for inference. [Related byte-grouping research](https://arxiv.org/abs/2411.05239)
+
+Reproduce the transfer measurement with Python 3.14 or later and the Zstandard CLI on your path. This run used libzstd 1.5.7. The script reads the local export and verifies the decoded files by SHA-256. [Measurement script](../scripts/measure_lossless_download.py)
+
+```sh
+python3.14 scripts/measure_lossless_download.py static/models/haru-4b
+```
+
+## Ternary feed-forward weights in WebGPU
 
 The experimental exporter fits one scale and the three values −1, 0, +1 to each group of 32 dequantized Q8 weights in all 96 backbone feed-forward projections. It emits packed two-bit ONNX `MatMulNBits` operators. I verified that all 2,264,924,160 target weights use the three allowed codes and that the 696 remaining backbone initializers match the baseline. This tests direct post-training conversion. Calibration, retraining and distillation could produce different results. [Exporter](../scripts/quantize_ternary_mlp.py)
 
@@ -47,6 +57,24 @@ uv run --no-project --with numpy --with onnx python scripts/quantize_ternary_mlp
 node scripts/compare_models.ts --input question.wav --reference voice.wav --frames 120 --seed 123 --trace --out /tmp/haru-comparison --model A=static/models/haru-4b --model B=/tmp/haru-ternary
 ```
 
+## Four-bit speech codec
+
+I left the language backbone, MeanFlow head, and audio projectors unchanged and simulated groupwise Q4 on eligible encoder and decoder weights. Each 32-value group uses a half-precision scale and a four-bit zero point. The small tensors keep their original precision. The existing WebGPU graph ran the reconstructed FP16 weights. Its **estimated packed codec size is 398,980,552 bytes**, down from 1,375,269,320. Packed decoder speed and memory use remain to be measured.
+
+| Held-out replay | Q4 codec reconstruction vs baseline codec | PCM correlation | Independent Whisper base.en |
+| --- | ---: | ---: | --- |
+| 16.53-second English question | 14.82 dB SNR | 0.9844 | Same words |
+| 16.00-second Haru reply | 18.88 dB SNR | 0.9940 | Same words |
+
+In the full 120-frame chatbot test, the Q4 codec candidate replied “My name is Haru. I am from Japan. Hello. I am so happy to hear from you.” Its generated text and independent speech recognition agreed. The original gave a different reply to the same input and seed. This establishes feasibility on one short English conversation. It leaves voice similarity, perceived artifacts, long calls, interruptions, and multilingual quality open. [Listen to the Q4-codec reply](codec-q4-reply.mp3)
+
+To reproduce the codec experiment, create the simulated Q4 model in a new directory, then run the same utterance through both model variants. The exporter reports estimated packed bytes and SHA-256 hashes for the original and reconstructed shards. [Codec exporter](../scripts/quantize_codec_q4.py)
+
+```sh
+uv run --no-project --python 3.12 --with numpy --with onnx python scripts/quantize_codec_q4.py static/models/haru-4b /tmp/haru-codec-q4-model
+node scripts/compare_models.ts --input question.wav --reference voice.wav --frames 120 --seed 123 --out /tmp/haru-codec-q4-ab --model A=static/models/haru-4b --model B=/tmp/haru-codec-q4-model
+```
+
 ## A student with a budget below 1 GB
 
 A plausible target uses the 752.4M-parameter **text** portion of Qwen3.5-0.8B-Base. Its hidden width is 1,024. This configuration can keep Haru's tokenizer, all 248,320 vocabulary rows, its 64-dimensional audio latents, one-step speech generation and the 7.5 Hz frame rate. The smaller backbone needs training to handle Haru's audio streams. [Qwen configuration](https://huggingface.co/Qwen/Qwen3.5-0.8B-Base/blob/main/config.json) · [Haru architecture](https://github.com/higurashi-ai/Haru/blob/main/haru/haru/models/haru.py) · [MeanFlow head](https://github.com/higurashi-ai/Haru/blob/main/haru/haru/models/meanflow_head.py)
@@ -60,7 +88,7 @@ A plausible target uses the 752.4M-parameter **text** portion of Qwen3.5-0.8B-Ba
 | Current tokenizer | 20.0 |
 | Optional four-bit zero point per group | 22.5 |
 
-That estimates **952–975 MB** before graph overhead, padding, and tensors kept at higher precision. The codec is the critical unknown. Keeping it at Q8 adds roughly 344 MB in raw codes alone. A high-fidelity codec at Q4 and efficient causal convolution on WebGPU both need to be demonstrated. I would test codec-only encoding and decoding on held-out speech first. If that misses the quality or latency target, use a smaller distilled codec or move bits to its sensitive layers and recover the space elsewhere.
+That estimates **952–975 MB** before graph overhead, padding, and tensors kept at higher precision. The codec is the critical unknown. Keeping it at Q8 adds roughly 344 MB in raw codes alone. A high-fidelity codec at Q4 and efficient causal convolution on WebGPU both need to be demonstrated. The next test is a packed codec running causally on WebGPU across held-out speakers and languages. If that misses the quality or latency target, use a smaller distilled codec or move bits to its sensitive layers and recover the space elsewhere.
 
 ### Fine-tuning and distillation
 

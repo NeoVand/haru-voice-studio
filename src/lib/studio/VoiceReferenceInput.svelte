@@ -134,17 +134,17 @@
 	.description, .hint, .error { font-size: 13px; line-height: 1.55; }
 	.description, .hint { color: var(--muted); }
 	.description { margin: 6px 0 16px; }
-	.error { color: #a03348; }
+	.error { color: #f4c3a8; }
 	.actions, .file-row { display: flex; align-items: center; gap: 8px; }
-	.upload, .record { display: inline-flex; position: relative; gap: 8px; align-items: center; justify-content: center; border: 1px solid #cbd1dc; border-radius: 8px; font: inherit; font-size: 13px; font-weight: 580; color: inherit; background: #fff; padding: 9px 13px; cursor: pointer; }
+	.upload, .record { display: inline-flex; position: relative; gap: 8px; align-items: center; justify-content: center; border: 1px solid var(--rule); border-radius: 8px; font: inherit; font-size: 13px; font-weight: 580; color: inherit; background: var(--inset-surface); padding: 9px 13px; cursor: pointer; }
 	.upload input { position: absolute; opacity: 0; width: 100%; height: 100%; inset: 0; cursor: pointer; }
-	.upload:focus-within { outline: 3px solid #7666eb; outline-offset: 2px; }
-	.upload:hover, .record:hover { background: #e9ecf2; }
+	.upload:focus-within { outline: 3px solid var(--ink); outline-offset: 2px; }
+	.upload:hover, .record:hover { background: #263537; }
 	.disabled, .record:disabled { opacity: .45; cursor: default; }
-	.file-row { border: 1px solid var(--rule); padding: 12px; border-radius: 9px; margin: 0 0 12px; color: var(--iris); }
+	.file-row { border: 1px solid var(--rule); padding: 12px; border-radius: 9px; margin: 0 0 12px; color: var(--accent); }
 	.file-row div { flex: 1; min-width: 0; }
 	.file-row strong, .file-row small { display: block; }
 	.file-row strong { overflow-wrap: anywhere; font-size: 13px; color: var(--ink); }
 	.file-row small { color: var(--muted); font-size: 12px; margin-top: 3px; }
-	.icon-button { display: grid; place-items: center; padding: 6px; border: 0; border-radius: 4px; background: transparent; color: #545d6c; cursor: pointer; }
+	.icon-button { display: grid; place-items: center; padding: 6px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; }
 </style>
