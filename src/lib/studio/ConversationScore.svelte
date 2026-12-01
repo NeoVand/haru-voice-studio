@@ -410,7 +410,11 @@
 	}
 	.change-peaks button span:first-child { color: var(--ink); border-bottom: 1px solid #5f546b; }
 	.change-peaks button::after { content: '↗'; color: #b8aaca; }
-	.nearby-line { color: var(--ink); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: min(28ch, 100%); }
+	.nearby-line {
+		color: var(--ink);
+		max-width: 100%;
+		overflow-wrap: anywhere;
+	}
 	.change-peaks button b {
 		color: #cdbde0;
 		font-weight: 550;

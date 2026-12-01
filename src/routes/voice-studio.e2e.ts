@@ -105,6 +105,11 @@ test('the example connects a measured hidden-state change with the audible voice
 	await expect(readout).toContainText('77.9%');
 	await expect(readout).toContainText('Group 7');
 	await expect(readout).toContainText('Can you hear me?');
+	const phrase = readout.locator('.nearby-line');
+	for (const width of [1440, 320]) {
+		await page.setViewportSize({ width, height: 900 });
+		expect(await phrase.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+	}
 	await expect(page.getByRole('button', { name: 'Unpin score reading' })).toHaveAttribute('aria-pressed', 'true');
 });
 
