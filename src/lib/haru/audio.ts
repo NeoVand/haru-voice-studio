@@ -1,3 +1,4 @@
+import { PlayoutClock } from './playout';
 import captureModule from './capture.worklet?worker&url';
 
 export const SAMPLE_RATE = 24_000;
@@ -70,7 +71,7 @@ export class DuplexAudio {
 	private stream?: MediaStream;
 	private ended = false;
 	private muted = false;
-	private nextPlayback = 0;
+	private readonly playout = new PlayoutClock();
 	private onDrain?: () => void;
 	private lastPlayback?: AudioBufferSourceNode;
 
@@ -112,16 +113,15 @@ export class DuplexAudio {
 		this.mic.connect(this.capture);
 	}
 
-	play(samples: Float32Array) {
+	play(samples: Float32Array, rms: number) {
 		if (this.ended || !samples.length) return;
 		const buffer = this.context.createBuffer(1, samples.length, SAMPLE_RATE);
 		buffer.getChannelData(0).set(samples);
 		const source = this.context.createBufferSource();
 		source.buffer = buffer;
 		source.connect(this.gain);
-		const when = Math.max(this.context.currentTime + 0.015, this.nextPlayback);
-		source.start(when);
-		this.nextPlayback = when + buffer.duration;
+		const { start, health } = this.playout.schedule(this.context.currentTime, buffer.duration, rms);
+		source.start(start);
 		this.lastPlayback = source;
 		source.onended = () => {
 			source.disconnect();
@@ -130,6 +130,7 @@ export class DuplexAudio {
 				this.onDrain?.();
 			}
 		};
+		return health;
 	}
 
 	finishPlayback(onDrain: () => void) {

@@ -5,7 +5,56 @@ export const PAD = 248076,
 	EOS = 248044;
 const special = new Set([PAD, EOP, EOS]);
 
+// Order IEEE-754 float scores by descending value with a stable two-pass radix sort.
+// Equal scores retain their vocabulary order, including either representation of zero.
+class VocabularyOrder {
+	private keys: Uint32Array;
+	private work: Uint32Array;
+	private ordered: Uint32Array;
+	private counts = new Uint32Array(65536);
+
+	constructor(readonly length: number) {
+		this.keys = new Uint32Array(length);
+		this.work = new Uint32Array(length);
+		this.ordered = new Uint32Array(length);
+	}
+
+	private offsets() {
+		let start = 0;
+		for (let i = 0; i < this.counts.length; i++) {
+			const size = this.counts[i];
+			this.counts[i] = start;
+			start += size;
+		}
+	}
+
+	sort(logits: Float32Array, limit: number) {
+		const bits = new Uint32Array(logits.buffer, logits.byteOffset, logits.length);
+		const { counts, keys, work, ordered } = this;
+		counts.fill(0);
+		for (let i = 0; i < bits.length; i++) {
+			const score = bits[i];
+			// Negative numbers already have increasing bit patterns in descending numerical order.
+			const key = score === 0x80000000 ? 0x7fffffff : score ^ (score >>> 31 ? 0 : 0x7fffffff);
+			keys[i] = key;
+			counts[key & 65535]++;
+		}
+		this.offsets();
+		for (let i = 0; i < keys.length; i++) work[counts[keys[i] & 65535]++] = i;
+		counts.fill(0);
+		for (let i = 0; i < keys.length; i++) counts[keys[i] >>> 16]++;
+		this.offsets();
+		for (let i = 0; i < work.length; i++) {
+			const id = work[i];
+			ordered[counts[keys[id] >>> 16]++] = id;
+		}
+		return ordered.subarray(0, limit || logits.length);
+	}
+}
+
 export class Sampler {
+	private order?: VocabularyOrder;
+	private probabilities = new Float64Array(0);
 	private seed: number;
 	private history: number[] = [];
 	private gaussian: number | null = null;
@@ -53,36 +102,50 @@ export class Sampler {
 		}
 	}
 
+	private candidates(logits: Float32Array, k: number) {
+		if (k === 1) {
+			let best = 0;
+			for (let i = 1; i < logits.length; i++) if (logits[i] > logits[best]) best = i;
+			return [best];
+		}
+		if (k === 0 || k > 128) {
+			if (this.order?.length !== logits.length) this.order = new VocabularyOrder(logits.length);
+			return this.order.sort(logits, k);
+		}
+		// For the usual short list, most scores fall below the running threshold.
+		const ids: number[] = [];
+		let threshold = -Infinity;
+		for (let i = 0; i < logits.length; i++) {
+			const score = logits[i];
+			if (ids.length === k && score <= threshold) continue;
+			let j = ids.length;
+			while (j > 0 && score > logits[ids[j - 1]]) j--;
+			ids.splice(j, 0, i);
+			if (ids.length > k) ids.pop();
+			if (ids.length === k) threshold = logits[ids[k - 1]];
+		}
+		return ids;
+	}
+
 	token(logits: Float32Array, stream: Float32Array, forceText: boolean) {
 		const s = this.settings;
 		this.penalize(logits);
 		logits[PAD] = stream[0];
 		logits[EOP] = stream[1] + s.eopBias;
 		if (forceText) for (const id of special) logits[id] = -Infinity;
-		let best = 0;
-		for (let i = 1; i < logits.length; i++) if (logits[i] > logits[best]) best = i;
+		const ids = this.candidates(logits, s.temperature > 0 ? s.topK : 1);
+		const best = ids[0];
 		if (!Number.isFinite(logits[best]))
 			throw new Error('The GPU produced invalid model scores. Restart the conversation.');
 		let result = best;
 		if (s.temperature > 0) {
-			// Keep the cheapest common case linear in vocabulary size. Most
-			// candidates fall below the top-k threshold without an insertion.
-			let ids: number[];
-			if (s.topK > 0 && s.topK <= 128) {
-				ids = [];
-				for (let i = 0; i < logits.length; i++) {
-					if (ids.length === s.topK && logits[i] <= logits[ids[ids.length - 1]]) continue;
-					let j = ids.length;
-					while (j > 0 && logits[i] > logits[ids[j - 1]]) j--;
-					ids.splice(j, 0, i);
-					if (ids.length > s.topK) ids.pop();
-				}
-			} else {
-				ids = Array.from(logits.keys()).sort((a, b) => logits[b] - logits[a]);
-				if (s.topK) ids.length = Math.min(ids.length, s.topK);
+			if (this.probabilities.length < ids.length) this.probabilities = new Float64Array(ids.length);
+			const prob = this.probabilities.subarray(0, ids.length);
+			let total = 0;
+			for (let i = 0; i < ids.length; i++) {
+				prob[i] = Math.exp((logits[ids[i]] - logits[best]) / s.temperature);
+				total += prob[i];
 			}
-			const prob = ids.map((i) => Math.exp((logits[i] - logits[best]) / s.temperature));
-			let total = prob.reduce((a, b) => a + b, 0);
 			if (s.topP > 0 && s.topP < 1) {
 				const cutoff = s.topP * total;
 				total = 0;

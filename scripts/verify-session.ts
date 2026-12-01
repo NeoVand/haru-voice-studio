@@ -7,12 +7,23 @@ import { join } from 'node:path';
 import { chromium, type BrowserContext } from 'playwright';
 import { createServer } from 'vite';
 
-interface PlayedFrame { samples: number; finite: boolean; peak: number }
+interface PlayedFrame {
+	samples: number;
+	finite: boolean;
+	peak: number;
+	rms: number;
+	scheduled: number;
+	received: number;
+}
 declare global {
 	interface Window { haruPlayback: PlayedFrame[] }
 }
 
-const appUrl = process.argv.at(2);
+const args = process.argv.slice(2);
+const appUrl = args.find((value) => !value.startsWith('--'));
+const frameLimit = Number(args.find((value) => value.startsWith('--frames='))?.slice(9) ?? 3);
+assert.ok(Number.isInteger(frameLimit) && frameLimit >= 3 && frameLimit <= 27000, 'Use --frames=3 to --frames=27000.');
+const micFile = args.find((value) => value.startsWith('--mic='))?.slice(6);
 const hosted = process.argv.includes('--hosted');
 const server = appUrl ? null : await createServer({
 	server: { host: '127.0.0.1', port: 0, hmr: false, watch: null }
@@ -29,7 +40,8 @@ try {
 		args: [
 			'--enable-gpu', '--enable-unsafe-webgpu', '--ignore-gpu-blocklist',
 			...(process.platform === 'darwin' ? ['--use-angle=metal'] : []),
-			'--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'
+			'--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
+			...(micFile ? ['--use-file-for-fake-audio-capture=' + micFile] : [])
 		]
 	});
 	const page = await context.newPage();
@@ -68,6 +80,9 @@ try {
 				const samples = buffer.getChannelData(0);
 				window.haruPlayback.push({
 					samples: samples.length,
+					scheduled: args[0] ?? this.context.currentTime,
+					received: this.context.currentTime,
+					rms: Math.sqrt(samples.reduce((sum, value) => sum + value * value, 0) / samples.length),
 					finite: samples.every(Number.isFinite),
 					peak: samples.reduce((peak, value) => Math.max(peak, Math.abs(value)), 0)
 				});
@@ -86,7 +101,7 @@ try {
 	const dialog = page.getByRole('dialog');
 	await dialog.getByRole('checkbox', { name: /speak first/i }).check();
 	await dialog.getByRole('button', { name: 'Generation' }).click();
-	await dialog.getByLabel('Session frame limit').fill('3');
+	await dialog.getByLabel('Session frame limit').fill(String(frameLimit));
 	await dialog.getByLabel('Random seed').fill('123');
 	await dialog.getByRole('button', { name: 'Save settings' }).click();
 	for (const cached of hosted ? [false, true] : [false]) {
@@ -94,14 +109,14 @@ try {
 		if (cached) await page.reload({ waitUntil: 'networkidle' });
 		await page.getByRole('button', { name: 'Start session' }).click();
 		await page.waitForFunction(
-			() => window.haruPlayback.length >= 3 || document.querySelector('[role="alert"]')?.textContent?.trim(),
-			undefined, { timeout: hosted ? 1_200_000 : 300_000 }
+			(limit) => window.haruPlayback.length >= limit || document.querySelector('[role="alert"]')?.textContent?.trim(),
+			frameLimit, { timeout: Math.max(hosted ? 1_200_000 : 300_000, frameLimit * 1_000) }
 		);
 		const errors = await page.getByRole('alert').allTextContents();
 		if (errors.length) throw new Error(errors.join(' '));
 		await page.getByRole('button', { name: 'Start session' }).waitFor({ timeout: 5_000 });
 		const frames = await page.evaluate(() => window.haruPlayback);
-		assert.equal(frames.length, 3, 'The configured frame limit was not applied.');
+		assert.equal(frames.length, frameLimit, 'The configured frame limit was not applied.');
 		assert.ok(frames.every((frame) => frame.finite), 'PCM contains non-finite values');
 		assert.ok(frames.some((frame) => frame.peak > 0), 'The generated audio is entirely zero');
 		assert.deepEqual(externalRequests, [], 'Unexpected network requests');
@@ -109,12 +124,33 @@ try {
 		// By the third live frame the worker has supplied both acoustic streams and a hidden-state sample.
 		await page.waitForFunction(() => {
 			const streams = document.querySelector('canvas[data-streams]')?.getAttribute('data-streams');
-			return ['inputLatent', 'outputLatent', 'hidden'].every((name) => streams?.includes(name));
+			return ['inputRms', 'outputRms', 'hidden'].every((name) => streams?.includes(name));
 		});
 		await page.getByRole('button', { name: 'Transcript', exact: true }).click();
 		const transcript = await page.getByRole('dialog').locator('.reading').innerText();
 		assert.ok(transcript.trim(), 'Haru did not emit any speech text.');
-		console.log(JSON.stringify({ gpu: adapter.vendor, frames, transcript, cached: checkCachedWeights }, null, 2));
+		// Compare actual Web Audio start times with the end of the preceding block.
+		// Quiet-to-voice transitions are excluded so intentional pauses are not counted as gaps inside speech.
+		const gaps: number[] = [];
+		const arrivalIntervals: number[] = [];
+		for (let i = 1; i < frames.length; i++) {
+			const previous = frames[i - 1];
+			const current = frames[i];
+			const gapMs = 1000 * (current.scheduled - previous.scheduled - previous.samples / 24000);
+			if (gapMs > 5 && Math.min(previous.rms, current.rms) > 0.002) gaps.push(gapMs);
+			if (i > 10) arrivalIntervals.push(1000 * (current.received - previous.received));
+		}
+		arrivalIntervals.sort((a, b) => a - b);
+		console.log(JSON.stringify({
+			gpu: adapter.vendor,
+			frames: frameLimit,
+			transcript,
+			cached: checkCachedWeights,
+			voicedGapsOver5Ms: gaps.length,
+			voicedGapMs: Math.round(gaps.reduce((sum, gap) => sum + gap, 0)),
+			warmArrivalP50Ms: arrivalIntervals[Math.floor(arrivalIntervals.length * 0.5)],
+			warmArrivalP95Ms: arrivalIntervals[Math.floor(arrivalIntervals.length * 0.95)]
+		}, null, 2));
 	}
 	if (hosted) {
 		assert.equal(fetchedWeights.size, 14, 'Expected fourteen distinct weight downloads with a shared vocabulary table.');

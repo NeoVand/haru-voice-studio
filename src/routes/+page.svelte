@@ -7,9 +7,7 @@
 	import type { HaruTrace } from '#lib/haru/trace.ts';
 	import { PAD, EOP, EOS } from '#lib/haru/sampling.ts';
 	import referenceTrace from '#lib/studio/reference-trace.json';
-	import referenceWave from '#lib/studio/reference-wave.json';
-	import type { FieldStream } from '#lib/studio/activation-field.ts';
-	import ActivationField from '#lib/studio/ActivationField.svelte';
+	import ConversationScore from '#lib/studio/ConversationScore.svelte';
 	import Icon from '#lib/studio/Icon.svelte';
 	import SessionSettings from '#lib/studio/SessionSettings.svelte';
 	import '#lib/studio/studio.css';
@@ -27,6 +25,14 @@
 			previous.last = token.frame;
 		} else phrases.push({ first: token.frame, last: token.frame, text: token.token, tokens: [token] });
 	}
+	const phraseMarkers = phrases
+		.filter((_, i) => i === 0 || i === phrases.length - 1)
+		.map((phrase) => ({
+			frame: phrase.first,
+			label: phrase.text.trim().split(/[^\p{L}\p{N}’']+/u)[0],
+			text: phrase.text.trim()
+		}));
+
 	const frameRate = 7.5;
 	const greetingStart = Math.max(1, (speechTokens[0]?.frame ?? 1) - 2);
 	const initialExampleFrame =
@@ -39,13 +45,14 @@
 		)?.frame ?? 1;
 	let playhead = $state(initialExampleFrame);
 	let firstPlayback = true;
+	let scoreView = $state.raw<{ clearReading: () => void }>();
 	let example = $state(true);
 	let isPlaying = $state(false);
 	let playbackMessage = $state('');
-	let inspectedFrame = $state<number | null>(null);
+	let inspectedTrace = $state.raw<HaruTrace | null>(null);
 	let heldSessionFrame = $state<number | null>(null);
 	let demoAudio: HTMLAudioElement | undefined;
-	let animation = 0;
+	let audioTick: ReturnType<typeof setTimeout>;
 	let settings = $state<HaruSettings>(defaultSettings());
 	let reference = $state.raw<VoiceReference | null>(null);
 	let draftSettings = $state<HaruSettings>(defaultSettings());
@@ -58,29 +65,7 @@
 	let elapsed = $state(0);
 	let outputMuted = $state(false);
 	let startedAt = 0;
-	let mode = $state<FieldStream>('outputLatent');
 	let exampleMuted = $state(false);
-	const modes = [
-		{
-			key: 'outputLatent',
-			label: 'Voice',
-			tone: '#d6ba8d',
-			detail: 'Speech-head output. Each frame contains 64 continuous values.'
-		},
-		{
-			key: 'inputLatent',
-			label: 'Microphone',
-			tone: '#84bca9',
-			detail: 'Speech codec representation of each microphone frame.'
-		},
-		{
-			key: 'hidden',
-			label: 'Hidden state',
-			tone: '#b1a4cf',
-			detail: 'Final hidden state. Each of 64 groups shows the RMS of 40 features, sampled every third frame.'
-		}
-	] as const;
-
 	const transcriptSectionId = $props.id();
 	let busy = $derived(snapshot.phase === 'loading' || snapshot.phase === 'connecting');
 	let live = $derived(snapshot.phase === 'live');
@@ -98,20 +83,15 @@
 	let playheadFrame = $derived(
 		recorded ? playhead : ended ? (heldSessionFrame ?? history.at(-1)?.frame) : undefined
 	);
-	let activeFrameNumber = $derived(inspectedFrame ?? playheadFrame);
+	let activeFrameNumber = $derived(playheadFrame);
 	let lastFrame = $derived(
-		(activeFrameNumber === undefined
-			? undefined
-			: sourceFrames.find((row) => row.frame === activeFrameNumber)) ?? sourceFrames.at(-1)
+		inspectedTrace ??
+			(activeFrameNumber === undefined
+				? undefined
+				: sourceFrames.find((row) => row.frame === activeFrameNumber)) ??
+			sourceFrames.at(-1)
 	);
 	let cursor = $derived(lastFrame?.frame ?? 0);
-	let rangePosition = $derived(
-		sourceFrames.length > 1 && playheadFrame !== undefined
-			? (100 * (playheadFrame - sourceFrames[0].frame)) / (sourceFrames.at(-1)!.frame - sourceFrames[0].frame)
-			: 0
-	);
-	let selectedFrames = $derived(sourceFrames.filter((row) => row.frame <= cursor).slice(-64));
-	let sourceLabel = $derived(recorded ? 'Recorded trace' : live ? 'Live trace' : 'Session trace');
 	let clock = $derived(
 		`${String(Math.floor(elapsed / 60)).padStart(2, '0')}:${String(elapsed % 60).padStart(2, '0')}`
 	);
@@ -131,49 +111,6 @@
 	let actionLabel = $derived(
 		live ? 'End session' : busy ? 'Cancel' : snapshot.phase === 'error' ? 'Try again' : 'Start session'
 	);
-	let previewWhileWaiting = $derived(!sourceFrames.length && !live);
-	let sampleSource = $derived(previewWhileWaiting ? recordedFrames : sourceFrames);
-	let signals = $derived(modes.map((item) => ({ ...item, ...signalHistory(sampleSource, item.key) })));
-	let signalCount = $derived(signals.filter((signal) => signal.points.length).length);
-	let signalFrame = $derived(
-		inspectedFrame ??
-			(previewWhileWaiting ? initialExampleFrame : playheadFrame) ??
-			sampleSource.at(-1)?.frame ??
-			0
-	);
-
-	/** Each sparkline follows the frame's RMS across its 64 values, on its own scale. */
-	function signalHistory(frames: HaruTrace[], key: FieldStream) {
-		const samples: { frame: number; energy: number }[] = [];
-		for (const frame of frames) {
-			const values = frame[key];
-			if (!values?.length) continue;
-			const energy = Math.sqrt(values.reduce((sum, value) => sum + value * value, 0) / values.length);
-			samples.push({ frame: frame.frame, energy });
-		}
-		const start = frames[0]?.frame ?? 0;
-		const duration = Math.max(1, (frames.at(-1)?.frame ?? 0) - start);
-		const energies = samples.map((sample) => sample.energy);
-		const low = Math.min(...energies),
-			high = Math.max(...energies);
-		const points = samples.map((sample) => ({
-			frame: sample.frame,
-			x: 1 + (94 * (sample.frame - start)) / duration,
-			y: high > low ? 14 - (11 * (sample.energy - low)) / (high - low) : 8.5
-		}));
-		const path = points.map((p, i) => (i ? 'L' : 'M') + p.x.toFixed(2) + ' ' + p.y.toFixed(2)).join(' ');
-		return { points, path };
-	}
-	// The bundled waveform is the RMS of each 1/30-second window of the example audio.
-	let waveValues = $derived(recorded ? referenceWave : sourceFrames.map((frame) => frame.outputRms));
-	let timelineWave = $derived(
-		waveValues
-			.map((value, i) => {
-				const height = 0.38 + Math.min(1, value / 0.25) ** 0.64 * 14;
-				return `M${i * 4 + 2},${(16 - height).toFixed(2)}v${(height * 2).toFixed(2)}`;
-			})
-			.join(' ')
-	);
 	let description = $derived(
 		snapshot.phase === 'error'
 			? snapshot.error || snapshot.status
@@ -189,27 +126,6 @@
 	);
 	let sessionToken = $derived(lastFrame?.token || '—');
 	let stepMs = $derived(lastFrame?.stepMs);
-	const channels = [
-		{ key: 'inputRms', label: 'Microphone' },
-		{ key: 'outputRms', label: 'Haru' }
-	] as const;
-	let channelReadouts = $derived(
-		channels.map(({ key, label }) => {
-			const values = selectedFrames.map((frame) => frame[key]);
-			const sample = lastFrame?.[key];
-			const db = sample == null ? null : sample <= 0 ? -Infinity : 20 * Math.log10(sample);
-			const points = values
-				.map((sample, i) => {
-					const magnitude =
-						sample && sample > 0 ? Math.max(0, Math.min(1, (20 * Math.log10(sample) + 60) / 60)) : 0;
-					const x = (64 - values.length + i) * 2 + 1;
-					return `M${x},20v-${(magnitude * 17 + 0.5).toFixed(2)}`;
-				})
-				.join(' ');
-			return { key, label, points, value: db === null ? '—' : Number.isFinite(db) ? db.toFixed(0) : '−∞' };
-		})
-	);
-
 	onMount(() => {
 		try {
 			const saved = localStorage.getItem('haru-studio-settings');
@@ -251,13 +167,13 @@
 		demoAudio = node;
 		return () => {
 			node.pause();
-			cancelAnimationFrame(animation);
+			clearTimeout(audioTick);
 			demoAudio = undefined;
 		};
 	}
 
 	function pauseExample() {
-		cancelAnimationFrame(animation);
+		clearTimeout(audioTick);
 		demoAudio?.pause();
 		isPlaying = false;
 	}
@@ -265,10 +181,12 @@
 	function followAudio() {
 		if (!demoAudio || demoAudio.paused) return;
 		playhead = Math.min(recordedFrames.length, Math.floor(demoAudio.currentTime * frameRate) + 1);
-		animation = requestAnimationFrame(followAudio);
+		const next = (Math.floor(demoAudio.currentTime * frameRate) + 1) / frameRate;
+		audioTick = setTimeout(followAudio, Math.max(20, (next - demoAudio.currentTime) * 1000 + 5));
 	}
 
 	async function toggleExample() {
+		scoreView?.clearReading();
 		if (isPlaying) {
 			pauseExample();
 			return;
@@ -280,7 +198,7 @@
 			firstPlayback = false;
 		}
 		playbackMessage = '';
-		inspectedFrame = null;
+		inspectedTrace = null;
 		try {
 			await demoAudio.play();
 		} catch {
@@ -289,7 +207,8 @@
 	}
 
 	function scrub(value: number) {
-		inspectedFrame = null;
+		scoreView?.clearReading();
+		inspectedTrace = null;
 		if (recorded) {
 			firstPlayback = false;
 			playhead = value;
@@ -302,9 +221,11 @@
 		return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 	}
 
-	function selectMode(next: FieldStream) {
-		inspectedFrame = null;
-		mode = next;
+	function returnToExample() {
+		inspectedTrace = null;
+		playhead = initialExampleFrame;
+		firstPlayback = true;
+		example = true;
 	}
 
 	function toggleExampleVolume() {
@@ -320,7 +241,7 @@
 		}
 		pauseExample();
 		example = false;
-		inspectedFrame = null;
+		inspectedTrace = null;
 		heldSessionFrame = null;
 		history = [];
 		elapsed = 0;
@@ -358,7 +279,7 @@
 		name="description"
 		content="Explore Haru’s speech and hidden states as you talk. A full-duplex voice instrument running locally in your browser."
 	/>
-	<meta name="theme-color" content="#0b1217" />
+	<meta name="theme-color" content="#0b1315" />
 </svelte:head>
 
 <main class="studio">
@@ -376,6 +297,7 @@
 				<Icon name="studio" size={22} /> Haru
 			</a>
 		</h1>
+		<span class="brand-context">Local voice studio</span>
 		<button
 			type="button"
 			class="settings-button"
@@ -387,154 +309,34 @@
 		</button>
 	</header>
 
-	<section class="stage" aria-label="Voice, microphone and hidden-state activation sculpture">
-		<ActivationField
-			history={sampleSource}
-			recorded={recorded || previewWhileWaiting}
-			playhead={previewWhileWaiting ? initialExampleFrame : playheadFrame}
-			{mode}
-			oninspect={(frame: number | null) => {
-				inspectedFrame = frame;
-			}}
-		/>
-	</section>
-
-	<div class="console">
-		<div class="controls">
-			<div class="session-control">
+	<div class="workspace">
+		<section class="conversation" aria-label="Conversation">
+			<div class="transcript-caption">
+				<span class={['status-light', { live }]}></span>
+				<span>
+					{recorded
+						? 'Recorded example'
+						: live
+							? 'Live conversation'
+							: ended
+								? 'Session transcript'
+								: 'Conversation'}
+				</span>
 				<button
 					type="button"
-					class="call-button"
-					aria-label={actionLabel}
-					disabled={!session}
-					onclick={mainAction}
+					class="transcript-trigger"
+					aria-label="Transcript"
+					title="Open full transcript"
+					onclick={() => {
+						transcriptOpen = true;
+					}}
 				>
-					<span class={['call-disc', { live, busy }]}>
-						<Icon name={live || busy ? 'stop' : 'mic'} size={21} />
-					</span>
-					<span>{actionLabel}</span>
+					<Icon name="transcript" size={16} />
 				</button>
-				<span class="call-note">
-					{#if busy || live}{sessionLabel} · {clock}{:else if ended}Session ended · {clock}{:else}7.1 GB first
-						download{/if}
-				</span>
 			</div>
-			<div class="streams" role="group" aria-label="Focus signal">
-				{#each signals as signal (signal.key)}
-					{@const reading = signal.points.findLast((point) => point.frame <= signalFrame)}
-					<button
-						type="button"
-						class="stream"
-						style:--signal={signal.tone}
-						aria-label={signal.label}
-						aria-pressed={mode === signal.key}
-						disabled={!signal.points.length}
-						title={signal.points.length
-							? 'Inspect ' + signal.label.toLowerCase() + ' while all signals stay visible. ' + signal.detail
-							: 'Waiting for ' + signal.label.toLowerCase() + ' measurements.'}
-						onclick={() => selectMode(signal.key)}
-					>
-						<span class="signal-name"><i aria-hidden="true"></i>{signal.label}</span>
-						{#if signal.points.length}
-							<svg viewBox="0 0 96 17" preserveAspectRatio="none" aria-hidden="true">
-								<path d={signal.path} />
-								{#if reading}<circle cx={reading.x} cy={reading.y} r="1.8" />{/if}
-							</svg>
-						{:else}
-							<span class="awaiting-signal">Waiting</span>
-						{/if}
-					</button>
-				{/each}
-			</div>
-		</div>
-		{#if (recorded || ended) && sourceFrames.length}
-			<div class="tape-row">
+			<div class="transcript-body" id={transcriptSectionId}>
 				{#if recorded}
-					<button
-						type="button"
-						class="play-example"
-						disabled={!session}
-						onclick={toggleExample}
-						aria-label={isPlaying ? 'Pause example reply' : 'Play example reply'}
-						title={isPlaying ? 'Pause example reply' : 'Play example reply'}
-					>
-						<Icon name={isPlaying ? 'pause' : 'play'} size={17} />
-						<span>Example reply</span>
-					</button>
-				{:else}
-					<span class="trace-name">Session trace</span>
-				{/if}
-				<div class="waveform" style:--position={rangePosition + '%'}>
-					<svg viewBox={'0 0 ' + waveValues.length * 4 + ' 32'} preserveAspectRatio="none" aria-hidden="true">
-						<path d={timelineWave} />
-					</svg>
-					<i class="playhead" aria-hidden="true"></i>
-					<input
-						type="range"
-						disabled={!session}
-						min={sourceFrames[0].frame}
-						max={sourceFrames.at(-1)!.frame}
-						step="1"
-						value={playheadFrame}
-						aria-label={recorded ? 'Example trace position' : 'Session trace position'}
-						aria-valuetext={'Frame ' + playheadFrame}
-						oninput={(e) => scrub(e.currentTarget.valueAsNumber)}
-					/>
-				</div>
-				<span class="time">
-					{timecode((playheadFrame ?? 1) - 1)} <span>/</span>
-					{timecode(sourceFrames.at(-1)!.frame)}
-				</span>
-				{#if recorded}
-					<button
-						type="button"
-						class="tape-button"
-						aria-pressed={exampleMuted}
-						aria-label={exampleMuted ? 'Unmute example' : 'Mute example'}
-						title={exampleMuted ? 'Unmute example' : 'Mute example'}
-						onclick={toggleExampleVolume}
-					>
-						<Icon name={exampleMuted ? 'volume-off' : 'volume'} size={17} />
-					</button>
-				{/if}
-			</div>
-			{#if playbackMessage}<p class="deck-status" role="status">{playbackMessage}</p>{/if}
-		{:else}
-			<div class="deck-row status-row">
-				<span class="deck-label">{live ? 'On air' : busy ? 'Loading' : 'Session'}</span>
-				<div class="status-controls">
-					<p class="deck-status" role={snapshot.phase === 'error' ? 'alert' : 'status'}>{description}</p>
-					{#if live}<button
-							class="tape-button"
-							type="button"
-							title={snapshot.muted ? 'Unmute microphone' : 'Mute microphone'}
-							aria-label={snapshot.muted ? 'Unmute microphone' : 'Mute microphone'}
-							aria-pressed={snapshot.muted}
-							onclick={() => session?.setMuted(!snapshot.muted)}
-						>
-							<Icon name={snapshot.muted ? 'mic-off' : 'mic'} size={20} />
-						</button><button
-							class="tape-button"
-							type="button"
-							title={outputMuted ? 'Unmute Haru' : 'Mute Haru'}
-							aria-label={outputMuted ? 'Unmute Haru' : 'Mute Haru'}
-							aria-pressed={outputMuted}
-							onclick={toggleOutput}
-						>
-							<Icon name={outputMuted ? 'volume-off' : 'volume'} size={20} />
-						</button>{/if}
-					{#if busy && snapshot.progress !== null}<progress
-							max="1"
-							value={snapshot.progress}
-							aria-label="Model loading progress"
-						></progress>{/if}
-				</div>
-			</div>
-		{/if}
-
-		<div class="transcript-section" aria-label="Session transcript" id={transcriptSectionId} tabindex="-1">
-			<div class="transcript-body">
-				{#if recorded}<p class="recorded-words">
+					<p class="recorded-words">
 						{#each phrases as phrase, i (phrase.first)}{i ? ' ' : ''}<button
 								class="phrase"
 								type="button"
@@ -550,45 +352,129 @@
 									</span>{/each}
 							</button>{/each}
 					</p>
-				{:else if snapshot.transcript.trim()}<p>{snapshot.transcript.trim()}</p>
-					<button class="download" type="button" onclick={downloadTranscript}>
-						<Icon name="download" size={15} /> Save transcript
-					</button>
-				{:else}<p class="empty">Haru’s words will appear here.</p>{/if}
+				{:else if snapshot.transcript.trim()}
+					<p>{snapshot.transcript.trim()}</p>
+				{:else}
+					<p class="empty">
+						{live
+							? 'Haru is listening.'
+							: busy
+								? 'Preparing your conversation.'
+								: 'Haru’s words will appear here.'}
+					</p>
+				{/if}
 			</div>
-			<button
-				type="button"
-				class="transcript-trigger"
-				aria-label="Transcript"
-				title="View full transcript"
-				onclick={() => {
-					transcriptOpen = true;
+			<div class="controls">
+				<div class="call-group">
+					<button
+						type="button"
+						class="call-button"
+						aria-label={actionLabel}
+						disabled={!session}
+						onclick={mainAction}
+					>
+						<Icon name={live || busy ? 'stop' : 'mic'} size={19} />
+						{actionLabel}
+					</button>
+					<span class="call-note">
+						{#if busy || live}{sessionLabel} · {clock}{:else if ended}Session ended · {clock}{:else}7.1 GB
+							first download{/if}
+					</span>
+				</div>
+				<div class="playback-group">
+					{#if recorded}
+						<button
+							type="button"
+							class="play-example"
+							disabled={!session}
+							onclick={toggleExample}
+							aria-label={isPlaying ? 'Pause example reply' : 'Play example reply'}
+						>
+							<Icon name={isPlaying ? 'pause' : 'play'} size={15} />
+							{isPlaying ? 'Pause example' : 'Play example'}
+						</button>
+						<span class="transport-time">
+							{timecode(playhead - 1)}
+							<span class="total-time"><i>/</i> {timecode(recordedFrames.length)}</span>
+						</span>
+						<button
+							type="button"
+							class="tape-button"
+							aria-pressed={exampleMuted}
+							aria-label={exampleMuted ? 'Unmute example' : 'Mute example'}
+							title={exampleMuted ? 'Unmute example' : 'Mute example'}
+							onclick={toggleExampleVolume}
+						>
+							<Icon name={exampleMuted ? 'volume-off' : 'volume'} size={17} />
+						</button>
+					{:else if live}
+						<button
+							type="button"
+							class="tape-button"
+							aria-pressed={snapshot.muted}
+							aria-label={snapshot.muted ? 'Unmute microphone' : 'Mute microphone'}
+							title={snapshot.muted ? 'Unmute microphone' : 'Mute microphone'}
+							onclick={() => session?.setMuted(!snapshot.muted)}
+						>
+							<Icon name={snapshot.muted ? 'mic-off' : 'mic'} size={18} />
+						</button>
+						<button
+							type="button"
+							class="tape-button"
+							aria-pressed={outputMuted}
+							aria-label={outputMuted ? 'Unmute Haru' : 'Mute Haru'}
+							title={outputMuted ? 'Unmute Haru' : 'Mute Haru'}
+							onclick={toggleOutput}
+						>
+							<Icon name={outputMuted ? 'volume-off' : 'volume'} size={18} />
+						</button>
+					{:else if !busy}
+						<button type="button" class="play-example" onclick={returnToExample}>
+							<Icon name="play" size={15} /> Return to example
+						</button>
+					{/if}
+				</div>
+			</div>
+			{#if playbackMessage && recorded}<p class="deck-status" role="status">{playbackMessage}</p>{/if}
+			{#if !recorded && (busy || live || snapshot.phase === 'error')}
+				<div class="status-controls">
+					<p class="deck-status" role={snapshot.phase === 'error' ? 'alert' : 'status'}>{description}</p>
+					{#if busy && snapshot.progress !== null}<progress
+							max="1"
+							value={snapshot.progress}
+							aria-label="Model loading progress"
+						></progress>{/if}
+				</div>
+			{/if}
+		</section>
+
+		{#key recorded}
+			<ConversationScore
+				bind:this={scoreView}
+				history={sourceFrames}
+				markers={recorded ? phraseMarkers : []}
+				playhead={playheadFrame}
+				{recorded}
+				{live}
+				canScrub={!!session && (recorded || ended)}
+				onscrub={scrub}
+				oninspect={(trace: HaruTrace | null) => {
+					inspectedTrace = trace;
 				}}
-			>
-				<Icon name="transcript" size={17} />
-			</button>
-		</div>
+			/>
+		{/key}
 
 		<details class="notes">
-			<summary aria-label="Instrument notes">
-				<span class="source">
-					<i class={{ live }}></i>{previewWhileWaiting ? 'Recorded trace' : sourceLabel}
-				</span>
-				<span class="source-dims">
-					{signalCount ? signalCount + (signalCount === 1 ? ' signal' : ' signals') : 'Awaiting signals'}
-				</span>
-
-				<span class="summary-label">Instrument notes <Icon name="chevron" size={13} /></span>
-			</summary>
+			<summary><Icon name="sliders" size={15} /> Session details <Icon name="chevron" size={13} /></summary>
 			<div class="notes-content">
-				<p class="field-guide">
-					Voice, microphone, and hidden-state strands share one timeline. Choose a signal to inspect its
-					measured values. Each miniature trace shows that signal’s RMS on its own scale. Hidden-state
-					channels summarize 40 features each.
+				<p class="score-method">
+					The audio lanes share a linear RMS scale, with up to sixteen 8.33 ms measurements per model frame.
+					The hidden-state heatmap measures groups of 40 features every third frame. Blank columns are
+					unsampled.
 				</p>
 				<div>
 					<h2>
-						{inspectedFrame !== null ? 'Inspected frame' : recorded ? 'Example frame' : 'Session frame'}
+						{inspectedTrace !== null ? 'Inspected frame' : recorded ? 'Example frame' : 'Session frame'}
 					</h2>
 					<dl class="frame-data">
 						<div>
@@ -596,32 +482,45 @@
 							<dd>{lastFrame?.frame ?? '—'}</dd>
 						</div>
 						<div>
-							<dt>Step time</dt>
-							<dd>{stepMs == null ? '—' : Math.round(stepMs) + ' ms'}</dd>
+							<dt>Inference / frame budget</dt>
+							<dd>{stepMs == null ? '—' : Math.round(stepMs) + ' ms'} / 133 ms</dd>
 						</div>
 						<div>
 							<dt>Token</dt>
-							<dd class="token" title={lastFrame ? `Token ${lastFrame.tokenId}` : undefined}>
+							<dd class="token" title={lastFrame ? 'Token ' + lastFrame.tokenId : undefined}>
 								{sessionToken}
 							</dd>
 						</div>
 					</dl>
 				</div>
 				<div>
-					<h2>Duplex channels</h2>
-					{#each channelReadouts as channel (channel.key)}<div class="channel-row">
-							<span>{channel.label}</span><svg
-								viewBox="0 0 128 23"
-								preserveAspectRatio="none"
-								aria-hidden="true"
-							>
-								<path d={channel.points} />
-							</svg><span>{channel.value} dBFS</span>
-						</div>{/each}
+					<h2>Audio playback</h2>
+					{#if !recorded && snapshot.playback}
+						<dl class="frame-data">
+							<div>
+								<dt>Buffer</dt>
+								<dd>{Math.round(snapshot.playback.bufferMs)} ms</dd>
+							</div>
+							<div>
+								<dt>Gaps</dt>
+								<dd>{snapshot.playback.gaps}</dd>
+							</div>
+							<div>
+								<dt>Last gap</dt>
+								<dd>{Math.round(snapshot.playback.lastGapMs)} ms</dd>
+							</div>
+						</dl>
+					{:else}
+						<p>
+							{recorded
+								? 'The example plays from a recording. Live sessions report buffer depth and playback gaps here.'
+								: 'Playback measurements appear once the first audio frame is scheduled.'}
+						</p>
+					{/if}
 				</div>
 				<div>
 					<h2>Haru-4B</h2>
-					<p>24 kHz audio, 7.5 frames per second. Microphone audio and inference stay on your device.</p>
+					<p>24 kHz duplex audio, 7.5 model frames per second. Audio and inference stay on your device.</p>
 					<a href="https://huggingface.co/higurashi-ai/Haru-4B" target="_blank" rel="noreferrer">
 						Model card <Icon name="arrow-up-right" size={12} />
 					</a>
@@ -668,12 +567,12 @@
 	{@attach connectAudio}
 	onplay={() => {
 		isPlaying = true;
-		cancelAnimationFrame(animation);
+		clearTimeout(audioTick);
 		followAudio();
 	}}
 	onpause={() => {
 		isPlaying = false;
-		cancelAnimationFrame(animation);
+		clearTimeout(audioTick);
 	}}
 	onended={() => {
 		playhead = recordedFrames.length;

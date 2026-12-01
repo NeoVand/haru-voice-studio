@@ -4,7 +4,6 @@
 		"strict": true,
 		"types": [
 			"$app/types",
-			"@webgpu/types",
 			"node"
 		]
 	},

@@ -33,17 +33,17 @@ Run `pnpm build:pages` to produce the Pages artifact in `build-pages/`. For a cu
 
 ## Explore the model
 
-Select **Play example reply** to hear a 16-second recording from the browser model and explore its activation field before downloading any weights. The champagne **Voice** filaments, seafoam **Microphone** filaments and violet **Hidden state** filaments follow the same conversation clock. Select a label to focus its measurements while all three stay in view. Scrub the waveform, click a phrase in the transcript, or inspect a point in the field to locate a frame and channel. A custom WebGPU shader draws the measured signals as a translucent field of fine filaments. As the recording plays, the current frame lights up on the surface. Canvas 2D draws the field when GPU rendering is unavailable. The example uses a synthetic English question and reference voice.
+Select **Play example** to hear and inspect a 16-second recording before downloading any weights. The conversation score puts Haru’s voice, the microphone, and the final hidden state on one timeline. The two audio envelopes share a linear amplitude scale. Each uses 200-sample RMS windows, or 8.33 ms at 24 kHz. The hidden-state lane shows 64 groups of 40 adjacent features, sampled every third 133 ms model frame. Empty columns mark unsampled frames.
 
-During a call the field shows your session's incoming and outgoing acoustic latents, with 64 channels per 133 ms frame. The final language-model hidden vector has 2,560 values. The worker samples it every third frame and displays the RMS of 40 adjacent values in each of 64 groups. Live microphone audio and live traces stay local.
+Click a phrase to seek to its onset. Scrub the ruler to hear or inspect a different moment, or pin a point for its time and measured value. The score uses Canvas 2D. Moving the playhead updates the overlay and reuses the chart bitmap. Inference runs on WebGPU. Live microphone audio, generated speech, and model telemetry stay on the device.
 
 The [compression experiments](experiments/haru-compression.md) include a real ternary MLP export, a codec-only Q4 simulation with paired speech samples, a lossless transfer benchmark, and a size budget for a distilled model below 1 GB.
 
 ## Runtime
 
-The five ONNX graphs contain the Haru language backbone, token and speech projections, causal microphone encoder, guided MeanFlow head, and speech decoder. The language model uses 8-bit weights. The audio networks use half-precision weights with higher-precision arithmetic where the checkpoint needs its range. A worker runs the model and retains its recurrent state between frames. An AudioWorklet captures 3,200-sample frames at 24 kHz. The local build serves all assets from the same origin. The Pages build serves the app, fonts and runtime from GitHub Pages and fetches the model from its pinned Hugging Face export.
+The five ONNX graphs contain the Haru language backbone, token and speech projections, causal microphone encoder, guided MeanFlow head, and speech decoder. The language model uses 8-bit weights. The audio networks use half-precision weights with higher-precision arithmetic where the checkpoint needs its range. A worker runs the model and retains its recurrent state between frames. An AudioWorklet captures 3,200-sample frames at 24 kHz. The player measures frame arrivals and schedules audio ahead on the Web Audio clock. It builds a larger reserve during quiet sections when the GPU falls behind, keeping speech blocks contiguous at their original sample rate. **Session details** shows the buffer depth, playback gaps and inference time against the 133 ms deadline. The local build serves all assets from the same origin. The Pages build serves the app, fonts and runtime from GitHub Pages and fetches the model from its pinned Hugging Face export.
 
-On a 32 GB Apple M4 in Chromium, the warmed worker processed a frame in a median of 122 ms across a 25-frame test. The audio deadline is 133 ms. A separate 120-frame session answered a microphone question, and independent local transcription confirmed the spoken response.
+In a 140-frame production-build comparison on a 32 GB Apple M4 in Chromium, the previous player left 18 gaps longer than 5 ms between adjacent audible blocks, totaling 235 ms. The current player left zero in both the repeat run and a separate listen-first conversation. In the repeat run, it scheduled audio a median of 406 ms ahead, up from 31 ms. This reserve adds playback latency. Warm inference took 136 ms at the median and 164 ms at the 95th percentile against a 133 ms audio frame. The worker now prepares its microphone and decoding kernels before listening begins.
 
 The original model is a pretrained spoken dialogue model. Its response time depends on the device, and the character and voice reference influence how it sounds. [Haru-4B model card](https://huggingface.co/higurashi-ai/Haru-4B) · [Upstream implementation](https://github.com/higurashi-ai/Haru)
 
@@ -66,6 +66,8 @@ To exercise the production UI, model, microphone capture, and playback together,
 pnpm exec playwright install chromium
 node scripts/verify-session.ts http://localhost:4173
 ```
+
+For a sustained playback check, add `--frames=140` and optionally `--mic=/absolute/path/to/mono-48khz.wav`. The report counts gaps over 5 ms between adjacent audible blocks and reports warm frame-arrival intervals.
 
 To verify the live deployment, run `node scripts/verify-session.ts https://neovand.github.io/haru-voice-studio/ --hosted`. This downloads the model into a temporary browser profile, checks generated speech and text, then reloads and runs a second session with weight downloads blocked.
 

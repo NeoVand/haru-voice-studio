@@ -1,7 +1,8 @@
 import { DuplexAudio, microphoneError, SAMPLE_RATE, type VoiceReference } from './audio';
 import { HaruEngine, type HaruFrame } from './engine';
 import type { HaruSettings } from './settings';
-import type { HaruTrace } from './trace';
+import { audioEnvelope, type HaruTrace } from './trace';
+import type { PlaybackHealth } from './playout';
 
 export interface SessionSnapshot {
 	phase: 'idle' | 'loading' | 'connecting' | 'live' | 'error';
@@ -12,11 +13,12 @@ export interface SessionSnapshot {
 	muted: boolean;
 	error: string | null;
 	trace: HaruTrace | null;
+	playback: PlaybackHealth | null;
 }
 
 export const initialSession: SessionSnapshot = {
 	phase: 'idle', status: 'Ready to start', progress: null,
-	level: 0, transcript: '', muted: false, error: null, trace: null
+	level: 0, transcript: '', muted: false, error: null, trace: null, playback: null
 };
 
 interface Call {
@@ -70,7 +72,7 @@ export class VoiceSession {
 			}
 			const call: Call = { audio, engine, queue: [], processing: false, finished: false };
 			owner = this.call = call;
-			this.update({ phase: 'loading', status: 'Preparing Haru', progress: null, transcript: '', error: null, level: 0, trace: null });
+			this.update({ phase: 'loading', status: 'Preparing Haru', progress: null, transcript: '', error: null, level: 0, trace: null, playback: null });
 			audio.setVolume(this.volume);
 			audio.setMuted(this.state.muted);
 			await audio.activate();
@@ -119,9 +121,10 @@ export class VoiceSession {
 		try {
 			while (this.call === call && !call.finished && call.queue.length) {
 				const { pcm } = call.queue.shift()!;
+				const inputEnvelope = audioEnvelope(pcm);
 				const frame = await call.engine.step(pcm);
 				if (this.call !== call) return;
-				this.play(call, frame);
+				this.play(call, frame, inputEnvelope);
 			}
 			if (this.call === call && !call.finished && this.state.status !== 'Listening') {
 				this.update({ status: 'Listening' });
@@ -133,9 +136,10 @@ export class VoiceSession {
 		}
 	}
 
-	private play(call: Call, frame: HaruFrame) {
-		call.audio.play(frame.audio);
-		this.update({ trace: frame.trace, transcript: this.state.transcript + frame.text });
+	private play(call: Call, frame: HaruFrame, inputEnvelope?: number[]) {
+		const playback = call.audio.play(frame.audio, frame.trace.outputRms) ?? null;
+		const trace = { ...frame.trace, inputEnvelope, outputEnvelope: audioEnvelope(frame.audio) };
+		this.update({ playback, trace, transcript: this.state.transcript + frame.text });
 		if (frame.done) {
 			call.finished = true;
 			call.audio.finishPlayback(() => {

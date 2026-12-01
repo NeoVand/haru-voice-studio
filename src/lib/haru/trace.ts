@@ -7,6 +7,9 @@ export interface HaruTrace {
 	hidden: number[] | null;
 	inputRms: number | null;
 	outputRms: number;
+	/** RMS of consecutive 200-sample windows at 24 kHz. Older recordings have frame RMS only. */
+	inputEnvelope?: number[];
+	outputEnvelope?: number[];
 	/** End-to-end worker step, excluding model load, card and reference prefill. */
 	stepMs: number | null;
 	tokenId: number;
@@ -17,6 +20,19 @@ export function rms(values: Float32Array) {
 	let squares = 0;
 	for (const x of values) squares += x * x;
 	return Math.sqrt(squares / values.length);
+}
+
+/** 120 amplitude measurements per second, derived directly from the PCM on the audio path. */
+export function audioEnvelope(pcm: Float32Array) {
+	const binSize = 200;
+	const levels: number[] = [];
+	for (let first = 0; first < pcm.length; first += binSize) {
+		const end = Math.min(first + binSize, pcm.length);
+		let power = 0;
+		for (let i = first; i < end; i++) power += pcm[i] * pcm[i];
+		levels.push(Math.sqrt(power / (end - first)));
+	}
+	return levels;
 }
 
 export function hiddenGroups(values: Float32Array) {

@@ -13,6 +13,7 @@ import { createCharacterCard, type HaruSettings } from './settings';
 import { EOP, EOS, PAD, Sampler } from './sampling';
 import { hostedModelFetch } from './model-files';
 import { hiddenGroups, rms } from './trace';
+import { EncoderSilence, knownEncoder } from './encoder-silence';
 
 const MODEL = 'haru-4b';
 const DIM = 64;
@@ -109,7 +110,8 @@ class Conversation {
 		private models: Graphs,
 		private tokenizer: PreTrainedTokenizer,
 		private audio: AudioDescription,
-		private settings: HaruSettings
+		private settings: HaruSettings,
+		private silence: EncoderSilence | null
 	) {
 		this.sampler = new Sampler(settings);
 		this.enc = emptyState(audio.encoder);
@@ -131,11 +133,12 @@ class Conversation {
 	}
 
 	private async encode(data: Float32Array, noiseScale: number) {
-		const mean = await this.codec('encoder', data);
+		const run = () => this.codec('encoder', data);
+		const mean = await (this.silence ? this.silence.encode(data, run) : run());
 		return mean.map((x) => x + noiseScale * this.sampler.normal());
 	}
 
-	private async forward(ids: number[], model: Float32Array[], user: Float32Array[]) {
+	private async forward(ids: number[], model: Float32Array[], user: Float32Array[], advance = true) {
 		const n = ids.length;
 		const stream = (latents: Float32Array[]) => {
 			const data = new Float32Array(n * DIM);
@@ -168,13 +171,15 @@ class Conversation {
 			])
 		})) as Feeds;
 		embed.inputs_embeds.dispose();
-		for (const [k, v] of Object.entries(result)) {
-			if (!k.startsWith('present')) continue;
-			const key = cacheName(k);
-			this.backbone[key].dispose();
-			this.backbone[key] = v;
+		if (advance) {
+			for (const [k, v] of Object.entries(result)) {
+				if (!k.startsWith('present')) continue;
+				const key = cacheName(k);
+				this.backbone[key].dispose();
+				this.backbone[key] = v;
+			}
+			this.position += n;
 		}
-		this.position += n;
 		return result;
 	}
 
@@ -211,6 +216,7 @@ class Conversation {
 			// Reference conditioning and live microphone input have separate codec histories.
 			Object.values(this.enc).forEach((v) => v.dispose());
 			this.enc = emptyState(this.audio.encoder);
+			this.silence?.reset();
 		}
 		const grid = this.settings.speakFirst ? [PAD, EOP] : ids.length ? [] : [PAD];
 		for (const token of grid) {
@@ -225,7 +231,20 @@ class Conversation {
 			output = await this.forward(ids.slice(i, i + 64), model.slice(i, i + 64), user.slice(i, i + 64));
 		}
 		if (!output) throw new Error('The conversation prompt is empty.');
-		return this.emit(output);
+		const frame = await this.emit(output);
+		if (!frame.done) {
+			report('Warming up live audio');
+			if (!reference?.length) {
+				await this.codec('encoder', new Float32Array(3200));
+				Object.values(this.enc).forEach((v) => v.dispose());
+				this.enc = emptyState(this.audio.encoder);
+			}
+			// Compile the one-token decode shape without advancing the real conversation
+			// or consuming random samples. The live conversation still starts at frame 1.
+			const warm = await this.forward([this.previousToken], [this.previousAudio], [room], false);
+			Object.values(warm).forEach((tensor) => tensor.dispose());
+		}
+		return frame;
 	}
 
 	async step(pcm: Float32Array) {
@@ -310,6 +329,18 @@ async function load(root: string, settings: HaruSettings) {
 		};
 	}
 	const dir = root + MODEL + '/onnx/';
+	// Verify the topology from the loader's existing response. A failed or unfamiliar
+	// fingerprint only disables the silence shortcut.
+	const modelFetch = env.fetch;
+	const encoderPath = new URL(dir + 'encoder.onnx', self.location.origin).pathname;
+	let encoderMatches = Promise.resolve(false);
+	env.fetch = async (url, options) => {
+		const response = await modelFetch(url, options) as Response;
+		if (response.ok && new URL(url, self.location.origin).pathname === encoderPath) {
+			encoderMatches = (async () => knownEncoder(await response.clone().arrayBuffer()))().catch(() => false);
+		}
+		return response;
+	};
 	const audio = await metadata<AudioDescription>(dir + 'audio.json');
 	const shards = {
 		...audio.shards,
@@ -359,7 +390,7 @@ async function load(root: string, settings: HaruSettings) {
 			);
 		}
 	}
-	return new Conversation(models, tokenizer, audio, settings);
+	return new Conversation(models, tokenizer, audio, settings, (await encoderMatches) ? new EncoderSilence() : null);
 }
 
 let conversation: Conversation | null = null;

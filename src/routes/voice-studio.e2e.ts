@@ -93,27 +93,45 @@ test('untouched example plays from the greeting and resumes at its paused positi
 	await expect(audio).not.toHaveAttribute('data-repositioned', 'true');
 });
 
-test('all measured signals remain drawn while inspection focus changes', async ({ page }) => {
+test('the score keeps all three lanes while inspecting raw values on a shared clock', async ({ page }) => {
+	await page.addInitScript(() => {
+		// eslint-disable-next-line @typescript-eslint/unbound-method -- the wrapper forwards the original canvas context with apply.
+		const clear = CanvasRenderingContext2D.prototype.clearRect;
+		CanvasRenderingContext2D.prototype.clearRect = function (...args) {
+			if (this.canvas.closest('.score-paper')) {
+				this.canvas.dataset.paintPass = String(Number(this.canvas.dataset.paintPass ?? 0) + 1);
+			}
+			clear.apply(this, args);
+		};
+	});
 	await page.goto('/');
-	const legend = page.getByRole('group', { name: 'Focus signal' });
-	const field = page.locator('canvas[data-streams]');
-	const streams = 'outputLatent,inputLatent,hidden';
-	await expect(field).toHaveAttribute('data-streams', streams);
-	const traces = legend.locator('svg path');
-	const tracePaths = () => traces.evaluateAll((paths) => paths.map((path) => path.getAttribute('d')));
-	await expect(traces).toHaveCount(3);
-	const original = await tracePaths();
-	expect(new Set(original).size).toBe(3);
+	const legend = page.getByRole('group', { name: 'Inspect signal' });
+	const canvas = page.locator('.score-paper canvas');
+	const layers = 'outputRms,inputRms,hidden';
+	await expect(canvas).toHaveAttribute('data-streams', layers);
+	const scorePixels = () => canvas.evaluate((node: HTMLCanvasElement) => node.toDataURL());
+	const first = await scorePixels();
+	const paints = await canvas.getAttribute('data-paint-pass');
+	expect(Number(paints)).toBeGreaterThan(0);
+	const readout = page.locator('.score-readout output');
 	for (const name of ['Microphone', 'Hidden state', 'Voice']) {
 		const button = legend.getByRole('button', { name, exact: true });
 		await button.click();
 		await expect(button).toHaveAttribute('aria-pressed', 'true');
-		await expect(field).toHaveAttribute('data-streams', streams);
-		expect(await tracePaths()).toEqual(original);
-		const inspect = page.getByRole('button', { name: 'Inspect activation field' });
-		await inspect.focus();
+		await expect(readout).toContainText(name);
+		await expect(canvas).toHaveAttribute('data-streams', layers);
+		const inspect = page.getByRole('button', { name: 'Inspect conversation score' });
 		await inspect.press('ArrowRight');
-		await expect(page.locator('.field-value')).toContainText(name);
-		await inspect.press('Escape');
+		await expect(page.getByRole('button', { name: 'Unpin score reading' })).toHaveAttribute(
+			'aria-pressed',
+			'true'
+		);
+		await page.keyboard.press('Escape');
 	}
+	const slider = page.getByRole('slider', { name: 'Example trace position' });
+	await slider.press('End');
+	await expect(slider).toHaveValue('120');
+	await expect(readout).toContainText('F120');
+	expect(await scorePixels()).toBe(first);
+	await expect(canvas).toHaveAttribute('data-paint-pass', paints!);
 });
