@@ -105,12 +105,16 @@ try {
 		assert.ok(frames.every((frame) => frame.finite), 'PCM contains non-finite values');
 		assert.ok(frames.some((frame) => frame.peak > 0), 'The generated audio is entirely zero');
 		assert.deepEqual(externalRequests, [], 'Unexpected network requests');
+		await page.getByText('Session trace', { exact: true }).waitFor();
 		await page.getByRole('button', { name: 'Transcript', exact: true }).click();
 		const transcript = await page.locator('.transcript-body p').innerText();
 		assert.ok(transcript.trim(), 'Haru did not emit any speech text.');
 		console.log(JSON.stringify({ gpu: adapter.vendor, frames, transcript, cached: checkCachedWeights }, null, 2));
 	}
-	if (hosted) assert.equal(fetchedWeights.size, 15, 'The clean profile did not request the complete pinned weight set.');
+	if (hosted) {
+		assert.equal(fetchedWeights.size, 14, 'Expected fourteen distinct weight downloads with a shared vocabulary table.');
+		assert.ok(![...fetchedWeights].some((path) => path.endsWith('/embed.onnx_data')), 'The tied vocabulary table was fetched twice.');
+	}
 } finally {
 	await context?.close();
 	await rm(profile, { recursive: true, force: true });

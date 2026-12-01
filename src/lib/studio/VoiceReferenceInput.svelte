@@ -130,21 +130,21 @@
 
 <style>
 	.field-heading { font-size: 14px; font-weight: 650; }
-	.field-heading span { font-size: 12px; color: #79767e; margin-left: 5px; font-weight: 450; }
+	.field-heading span { font-size: 12px; color: var(--muted); margin-left: 5px; font-weight: 450; }
 	.description, .hint, .error { font-size: 13px; line-height: 1.55; }
-	.description, .hint { color: #706d76; }
+	.description, .hint { color: var(--muted); }
 	.description { margin: 6px 0 16px; }
 	.error { color: #a03348; }
 	.actions, .file-row { display: flex; align-items: center; gap: 8px; }
-	.upload, .record { display: inline-flex; position: relative; gap: 8px; align-items: center; justify-content: center; border: 1px solid #dad7df; border-radius: 8px; font: inherit; font-size: 13px; font-weight: 580; color: inherit; background: #fff; padding: 9px 13px; cursor: pointer; }
+	.upload, .record { display: inline-flex; position: relative; gap: 8px; align-items: center; justify-content: center; border: 1px solid #cbd1dc; border-radius: 8px; font: inherit; font-size: 13px; font-weight: 580; color: inherit; background: #fff; padding: 9px 13px; cursor: pointer; }
 	.upload input { position: absolute; opacity: 0; width: 100%; height: 100%; inset: 0; cursor: pointer; }
-	.upload:focus-within { outline: 3px solid #ab8dd3; outline-offset: 2px; }
-	.upload:hover, .record:hover { background: #f8f6fa; }
+	.upload:focus-within { outline: 3px solid #7666eb; outline-offset: 2px; }
+	.upload:hover, .record:hover { background: #e9ecf2; }
 	.disabled, .record:disabled { opacity: .45; cursor: default; }
-	.file-row { border: 1px solid #e6e1ea; padding: 12px; border-radius: 9px; margin: 0 0 12px; color: #705690; }
+	.file-row { border: 1px solid var(--rule); padding: 12px; border-radius: 9px; margin: 0 0 12px; color: var(--iris); }
 	.file-row div { flex: 1; min-width: 0; }
 	.file-row strong, .file-row small { display: block; }
-	.file-row strong { overflow-wrap: anywhere; font-size: 13px; color: #302c35; }
-	.file-row small { color: #76717b; font-size: 12px; margin-top: 3px; }
-	.icon-button { display: grid; place-items: center; padding: 6px; border: 0; border-radius: 4px; background: transparent; color: #55515a; cursor: pointer; }
+	.file-row strong { overflow-wrap: anywhere; font-size: 13px; color: var(--ink); }
+	.file-row small { color: var(--muted); font-size: 12px; margin-top: 3px; }
+	.icon-button { display: grid; place-items: center; padding: 6px; border: 0; border-radius: 4px; background: transparent; color: #545d6c; cursor: pointer; }
 </style>

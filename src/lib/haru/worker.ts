@@ -10,8 +10,9 @@ import runtimeModule from 'onnxruntime-web/ort-wasm-simd-threaded.asyncify.mjs?u
 import runtimeBinary from 'onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm?url';
 import type { EngineReply, EngineRequest, HaruFrame } from './engine';
 import { createCharacterCard, type HaruSettings } from './settings';
-import { EOP, PAD, Sampler } from './sampling';
+import { EOP, EOS, PAD, Sampler } from './sampling';
 import { hostedModelFetch } from './model-files';
+import { hiddenGroups, rms } from './trace';
 
 const MODEL = 'haru-4b';
 const DIM = 64;
@@ -228,8 +229,13 @@ class Conversation {
 	}
 
 	async step(pcm: Float32Array) {
+		const started = performance.now();
 		const user = await this.encode(pcm, (this.sampler.normal() * this.audio.latentStd) / 0.8);
-		return this.emit(await this.forward([this.previousToken], [this.previousAudio], [user]));
+		const frame = await this.emit(await this.forward([this.previousToken], [this.previousAudio], [user]));
+		frame.trace.inputLatent = Array.from(user);
+		frame.trace.inputRms = rms(pcm);
+		frame.trace.stepMs = performance.now() - started;
+		return frame;
 	}
 
 	private async emit(output: Feeds): Promise<HaruFrame> {
@@ -244,6 +250,10 @@ class Conversation {
 			noise: float(noise, [1, DIM]),
 			guidance: float(Float32Array.of(this.settings.guidanceScale), [1])
 		})) as Feeds;
+		// Only the final hidden vector is observed. Attention and recurrent caches stay on the GPU.
+		const hidden = this.emitted % 3 === 0
+			? hiddenGroups((await output.hidden.ort_tensor.getData()) as Float32Array)
+			: null;
 		output.hidden.dispose();
 		this.previousAudio = head.latent.data as Float32Array<ArrayBuffer>;
 		this.previousToken = id;
@@ -265,7 +275,15 @@ class Conversation {
 		for (let i = 0; i < audio.length; i++) audio[i] = Math.max(-1, Math.min(1, audio[i]));
 		if (!audio.every(Number.isFinite))
 			throw new Error('The GPU returned invalid audio. Reconnect to restart the model.');
-		return { audio, text, done: this.emitted >= this.settings.maxFrames };
+		const token = id === PAD ? 'PAD' : id === EOP ? 'EOP' : id === EOS ? 'EOS'
+			: this.tokenizer.decode([id], { skip_special_tokens: false });
+		return {
+			audio, text, done: this.emitted >= this.settings.maxFrames,
+			trace: {
+				frame: this.emitted, inputLatent: null, outputLatent: Array.from(this.previousAudio),
+				hidden, inputRms: null, outputRms: rms(audio), stepMs: null, tokenId: id, token
+			}
+		};
 	}
 }
 

@@ -2,9 +2,13 @@
 	export type IconName =
 		| 'studio' | 'transcript' | 'sliders' | 'mic' | 'mic-off' | 'lock' | 'arrow-up-right'
 		| 'cpu' | 'wave' | 'timer' | 'close' | 'globe' | 'chevron' | 'upload' | 'stop'
-		| 'volume' | 'volume-off' | 'download' | 'copy' | 'check' | 'file' | 'info';
+		| 'volume' | 'volume-off' | 'download' | 'copy' | 'check' | 'file' | 'info' | 'haru' | 'layers' | 'play' | 'pause';
 
 	const paths: Record<IconName, string> = {
+		haru: 'M2 15c4 0 4-9 8-9s4 12 8 12c2 0 3-3 4-6M2 10c3 0 4-7 8-7 5 0 5 12 9 12 1.5 0 2-1.5 3-4M2 20c5 0 5-10 8-10s4 11 8 11c2 0 3.5-2.5 4-5',
+		play: 'm7 4 13 8-13 8V4Z',
+		pause: 'M7 5v14m10-14v14',
+		layers: 'm2.5 8 9.5-5 9.5 5-9.5 5-9.5-5Zm1.2 4.9 8.3 4.4 8.3-4.4m-16.6 4.3 8.3 4.4 8.3-4.4',
 		studio: 'M4 10v4m4-8v12m4-16v20m4-16v12m4-8v4',
 		transcript: 'M20 14a3 3 0 0 1-3 3H9l-5 4V6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v8ZM8 8h8M8 12h5',
 		sliders: 'M4 7h9m4 0h3M4 17h3m4 0h9M13 5v4m-6 6v4',

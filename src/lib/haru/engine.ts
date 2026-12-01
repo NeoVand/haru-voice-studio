@@ -1,10 +1,12 @@
 import { resolve } from '$app/paths';
 import type { HaruSettings } from './settings';
+import type { HaruTrace } from './trace';
 
 export interface HaruFrame {
 	audio: Float32Array<ArrayBuffer>;
 	text: string;
 	done: boolean;
+	trace: HaruTrace;
 }
 
 export type EngineRequest =

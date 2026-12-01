@@ -1,6 +1,6 @@
 # Haru Voice Studio
 
-[Open the voice studio](https://neovand.github.io/haru-voice-studio/) and select **Start session**. The first session downloads about **7.8 GB** from Hugging Face. The browser caches the model on your device for future sessions. Clearing site data or using a private window can require another download. [Browser model files](https://huggingface.co/mohsenvand/Haru-4B-ONNX/tree/bcd91dc1834d42f16ae454723e84baf6004c8deb)
+[Open the voice studio](https://neovand.github.io/haru-voice-studio/) and select **Start session**. The first session downloads about **7.1 GB** from Hugging Face when browser storage is available. The browser caches the model and shares its vocabulary table across two model graphs. Browsers without persistent storage can stream the full 7.8 GB export. Clearing site data or using a private window can require another download. [Browser model files](https://huggingface.co/mohsenvand/Haru-4B-ONNX/tree/bcd91dc1834d42f16ae454723e84baf6004c8deb)
 
 Haru-4B listens and speaks in your browser using SvelteKit, Transformers.js and WebGPU. Microphone audio, reference clips and generated speech stay on your device. Use a browser with hardware acceleration and a WebGPU adapter that supports `shader-f16`. The GPU needs memory for the model weights and working state. Headphones help keep Haru's voice out of the microphone.
 
@@ -30,6 +30,12 @@ Run `pnpm build:pages` to produce the Pages artifact in `build-pages/`. For a cu
 - **Settings → Voice** records or uploads a reference and adjusts voice guidance. Use a clean clip of one speaker, 3 seconds to 3 minutes, with permission to use their voice. Shorter clips take less time to prepare.
 - **Settings → Generation** exposes temperature, top-k, top-p, speech onset bias, seed, session frame limit, and DRY repetition controls.
 - **Transcript** displays and downloads Haru’s generated words. The model’s text stream covers its side of the conversation. Settings persist in the browser. Voice clips and the current transcript are held in memory.
+
+## Explore the model
+
+The studio opens with a 16-second trace captured from the browser model using a synthetic English question and reference voice. During a call the field shows your session's incoming and outgoing acoustic latents, with 64 channels per 133 ms frame. The final language-model hidden vector has 2,560 values. The worker samples it every third frame and displays the RMS of 40 adjacent values in each of 64 groups. Live microphone audio and live traces stay local.
+
+The [compression experiments](experiments/haru-compression.md) include a real ternary MLP export, a paired browser evaluation, and a size budget for a distilled model below 1 GB.
 
 ## Runtime
 

@@ -4,6 +4,11 @@ type ModelFetch = (input: string | URL, init?: RequestInit) => Promise<Response>
 type Report = (message: string, fraction: number | null) => void;
 type FileEntry = [path: string, bytes: number];
 
+// These exact external initializers share SHA-256 8ca7023a6d429c07807cce81639c6fe91691d77285e494b3585c8c63323de9e4.
+const pinnedExport = 'https://huggingface.co/mohsenvand/Haru-4B-ONNX/resolve/bcd91dc1834d42f16ae454723e84baf6004c8deb/';
+const embeddingTable = 'onnx/embed.onnx_data';
+const outputTable = 'onnx/backbone.onnx_data_8';
+
 /** Stream a model shard to an atomic file writer and reject truncated responses before commit. */
 export async function saveModelFile(
 	url: URL,
@@ -50,7 +55,9 @@ export async function hostedModelFetch(
 ): Promise<ModelFetch> {
 	const remote = new URL(source.endsWith('/') ? source : source + '/');
 	const local = new URL(localDirectory, self.location.origin).href;
-	const entries = Object.entries(manifest);
+	const shareTable = remote.href === pinnedExport && manifest[embeddingTable] === 635699200
+		&& manifest[outputTable] === manifest[embeddingTable];
+	const entries = Object.entries(manifest).filter(([path]) => !(shareTable && path === embeddingTable));
 	const total = entries.reduce((sum, [, size]) => sum + size, 0);
 	const files = new Map<string, File>();
 	let canPersist = true;
@@ -127,7 +134,7 @@ export async function hostedModelFetch(
 		if (!url.href.startsWith(local)) return fetch(input, init);
 		const path = url.href.slice(local.length);
 		if (!Object.hasOwn(manifest, path)) return new Response(null, { status: 404 });
-		const file = files.get(path);
+		const file = files.get(shareTable && path === embeddingTable ? outputTable : path);
 		if (!file) return fetch(new URL(path, remote), { ...init, credentials: 'omit' });
 		return new Response(file, {
 			headers: {

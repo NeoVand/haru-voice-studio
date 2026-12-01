@@ -115,42 +115,42 @@
 </dialog>
 
 <style>
-	dialog { position: fixed; box-sizing: border-box; padding: 0; width: min(510px, calc(100vw - 28px)); max-height: min(780px, calc(100dvh - 48px)); background: #fefdfd; border: 1px solid #dedbe3; border-radius: 22px; color: #26232c; box-shadow: 0 22px 90px #29213230; overflow: hidden; }
-	dialog::backdrop { background: rgba(37,31,46,.28); backdrop-filter: blur(4px); }
+	dialog { position: fixed; box-sizing: border-box; padding: 0; width: min(510px, calc(100vw - 28px)); max-height: min(780px, calc(100dvh - 48px)); background: #f6f7fa; border: 1px solid #c8cfda; border-radius: 13px; color: var(--ink); box-shadow: 0 22px 90px #22293a36; overflow: hidden; }
+	dialog::backdrop { background: rgba(20,26,44,.31); backdrop-filter: blur(4px); }
 	.dialog-shell { display: flex; flex-direction: column; max-height: min(778px, calc(100dvh - 50px)); }
 	header { display: flex; justify-content: space-between; align-items: flex-start; gap: 18px; padding: 27px 28px 21px; }
-	h2 { font-size: 26px; font-weight: 570; letter-spacing: -.05em; margin: 0; line-height: 1.15; }
-	header p { font-size: 13px; color: #746e7a; margin: 5px 0 0; }
-	.icon-button { width: 30px; height: 30px; display: grid; place-items: center; background: #f3f0f5; border: 0; border-radius: 50%; color: #5a545f; cursor: pointer; }
-	nav { display: flex; margin: 0 28px 14px; padding: 3px; border: 1px solid #e7e4e9; border-radius: 10px; background: #f3f1f5; gap: 2px; flex-shrink: 0; }
-	nav button { flex: 1; padding: 8px 5px; border-radius: 7px; border: 0; background: none; font: inherit; color: #736d7a; font-size: 13px; cursor: pointer; }
-	nav button.selected { background: white; color: #302a38; font-weight: 650; box-shadow: 0 1px 3px #3928431f; }
+	h2 { font-size: 29px; font-weight: 550; letter-spacing: -.05em; margin: 0; line-height: 1.15; }
+	header p { font-size: 13px; color: var(--muted); margin: 5px 0 0; }
+	.icon-button { width: 30px; height: 30px; display: grid; place-items: center; background: #e9ecf2; border: 0; border-radius: 50%; color: #454d5c; cursor: pointer; }
+	nav { display: flex; margin: 0 28px 14px; padding: 3px; border: 1px solid var(--rule); border-radius: 10px; background: #e9ecf2; gap: 2px; flex-shrink: 0; }
+	nav button { flex: 1; padding: 8px 5px; border-radius: 7px; border: 0; background: none; font: inherit; color: #546070; font-size: 13px; cursor: pointer; }
+	nav button.selected { background: white; color: var(--ink); font-weight: 650; box-shadow: 0 1px 3px #1b254414; }
 	form { display: flex; flex-direction: column; min-height: 0; }
 	.fields { padding: 7px 28px 24px; overflow: auto; display: flex; flex-direction: column; gap: 18px; }
 	.fields label { display: flex; flex-direction: column; gap: 7px; font-size: 13px; font-weight: 590; }
-	input:not([type=checkbox], [type=range]), select, textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 14px; font-weight: 440; color: #38323d; border-radius: 8px; border: 1px solid #ddd9e1; background: #fff; padding: 9px 10px; }
+	input:not([type=checkbox], [type=range]), select, textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 14px; font-weight: 440; color: var(--ink); border-radius: 8px; border: 1px solid #cbd1dc; background: #fff; padding: 9px 10px; }
 	textarea { resize: vertical; min-height: 55px; }
 	input:disabled, button:disabled { opacity: .5; }
 	.two { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; }
 	.number-field small { display: block; margin-top: 6px; }
-	.fields small { font-weight: 420; color: #766e7c; font-size: 12px; line-height: 1.5; }
+	.fields small { font-weight: 420; color: var(--muted); font-size: 12px; line-height: 1.5; }
 	.range-label { display: flex; justify-content: space-between; align-items: center; }
-	output { color: #79569b; font-size: 12px; font-variant-numeric: tabular-nums; }
-	input[type=range] { accent-color: #8866aa; width: 100%; margin: 5px 0; }
+	output { color: var(--iris); font-size: 12px; font-variant-numeric: tabular-nums; }
+	input[type=range] { accent-color: var(--iris); width: 100%; margin: 5px 0; }
 	.fields label.toggle { display: flex; flex-direction: row; justify-content: space-between; align-items: center; }
-	.toggle input { appearance: none; width: 32px; height: 19px; background: #cecad2; border-radius: 20px; position: relative; cursor: pointer; margin: 0; }
+	.toggle input { appearance: none; width: 32px; height: 19px; background: #c5cbd6; border-radius: 20px; position: relative; cursor: pointer; margin: 0; }
 	.toggle input:before { content: ''; width: 13px; height: 13px; border-radius: 100%; background: #fff; position: absolute; left: 3px; top: 3px; }
-	.toggle input:checked { background: #8862ae; }
+	.toggle input:checked { background: var(--iris); }
 	.toggle input:checked:before { left: 16px; }
-	details, .line { border-top: 1px solid #e6e2e9; }
+	details, .line { border-top: 1px solid var(--rule); }
 	summary { list-style: none; display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 600; cursor: pointer; padding-top: 14px; }
 	summary::-webkit-details-marker { display: none; }
 	details[open] summary :global(svg) { transform: rotate(180deg); }
 	.detail-fields { display: flex; flex-direction: column; gap: 14px; margin-top: 16px; }
-	footer { border-top: 1px solid #e7e4e9; padding: 15px 28px 18px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+	footer { border-top: 1px solid var(--rule); padding: 15px 28px 18px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 	footer button { font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
-	.save { background: #302735; color: white; border: none; border-radius: 9px; padding: 11px 17px; }
-	.save:hover { background: #44334d; }
-	.reset { border: none; color: #77707e; background: transparent; padding: 8px 0; }
+	.save { background: var(--iris); color: white; border: none; border-radius: 7px; padding: 11px 17px; }
+	.save:hover { background: #3825a7; }
+	.reset { border: none; color: var(--muted); background: transparent; padding: 8px 0; }
 	@media(max-width: 480px) { header { padding: 21px 18px 18px; } nav { margin-left: 18px; margin-right: 18px; } .fields { padding-left: 18px; padding-right: 18px; } footer { padding: 14px 18px; } }
 </style>

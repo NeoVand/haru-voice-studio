@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { saveModelFile } from './model-files';
+import { hostedModelFetch, saveModelFile } from './model-files';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -30,5 +30,22 @@ describe('caching a model download', () => {
 		await expect(saveModelFile(url, 3, handle, vi.fn())).rejects.toThrow();
 		expect(abort).toHaveBeenCalledOnce();
 		expect(close).not.toHaveBeenCalled();
+	});
+
+	it('serves the input and output vocabulary from one cached file at the pinned revision', async () => {
+		const source = 'https://huggingface.co/mohsenvand/Haru-4B-ONNX/resolve/bcd91dc1834d42f16ae454723e84baf6004c8deb/';
+		const local = 'https://studio.test/models/haru-4b/';
+		const shared = new File(['vocabulary'], 'weight');
+		Object.defineProperty(shared, 'size', { value: 635699200 });
+		const getFileHandle = vi.fn(() => Promise.resolve({ getFile: () => Promise.resolve(shared) }));
+		const directory = { getFileHandle };
+		const models = { getDirectoryHandle: () => Promise.resolve(directory) };
+		const root = { getDirectoryHandle: () => Promise.resolve(models) };
+		vi.stubGlobal('self', { location: new URL(local) });
+		vi.stubGlobal('navigator', { storage: { getDirectory: () => Promise.resolve(root) } });
+		const paths = ['onnx/embed.onnx_data', 'onnx/backbone.onnx_data_8'];
+		const fetchModel = await hostedModelFetch(local, source, () => {}, Object.fromEntries(paths.map((path) => [path, shared.size])));
+		for (const path of paths) expect(await (await fetchModel(local + path)).text()).toBe('vocabulary');
+		expect(getFileHandle).toHaveBeenCalledExactlyOnceWith(encodeURIComponent(paths[1]), { create: true });
 	});
 });

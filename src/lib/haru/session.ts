@@ -1,6 +1,7 @@
 import { DuplexAudio, microphoneError, SAMPLE_RATE, type VoiceReference } from './audio';
-import { HaruEngine } from './engine';
+import { HaruEngine, type HaruFrame } from './engine';
 import type { HaruSettings } from './settings';
+import type { HaruTrace } from './trace';
 
 export interface SessionSnapshot {
 	phase: 'idle' | 'loading' | 'connecting' | 'live' | 'error';
@@ -10,11 +11,12 @@ export interface SessionSnapshot {
 	transcript: string;
 	muted: boolean;
 	error: string | null;
+	trace: HaruTrace | null;
 }
 
 export const initialSession: SessionSnapshot = {
 	phase: 'idle', status: 'Ready to start', progress: null,
-	level: 0, transcript: '', muted: false, error: null
+	level: 0, transcript: '', muted: false, error: null, trace: null
 };
 
 interface Call {
@@ -68,7 +70,7 @@ export class VoiceSession {
 			}
 			const call: Call = { audio, engine, queue: [], processing: false, finished: false };
 			owner = this.call = call;
-			this.update({ phase: 'loading', status: 'Preparing Haru', progress: null, transcript: '', error: null, level: 0 });
+			this.update({ phase: 'loading', status: 'Preparing Haru', progress: null, transcript: '', error: null, level: 0, trace: null });
 			audio.setVolume(this.volume);
 			audio.setMuted(this.state.muted);
 			await audio.activate();
@@ -131,9 +133,9 @@ export class VoiceSession {
 		}
 	}
 
-	private play(call: Call, frame: { audio: Float32Array; text: string; done: boolean }) {
+	private play(call: Call, frame: HaruFrame) {
 		call.audio.play(frame.audio);
-		if (frame.text) this.update({ transcript: this.state.transcript + frame.text });
+		this.update({ trace: frame.trace, transcript: this.state.transcript + frame.text });
 		if (frame.done) {
 			call.finished = true;
 			call.audio.finishPlayback(() => {

@@ -9,6 +9,7 @@
 	},
 	"include": [
 		"src",
+		"scripts/compare_models.ts",
 		"scripts/verify-session.ts",
 		"vite.config.ts",
 		"eslint.config.js",

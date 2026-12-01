@@ -12,11 +12,4 @@ THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR I
 
 DM Sans is distributed under the SIL Open Font License. [Font license](static/fonts/OFL.txt)
 
-<details>
-<summary>Studio artwork</summary>
-
-The [studio orb](static/haru-orb.webp) was created with the built-in ImageGen tool and compressed to WebP. Generation prompt follows.
-
-> A single sculptural soundwave orb composed of hundreds of delicately thin, parallel translucent folded lilac ribbons, swooping and twisting around a luminous softly spherical center. Abstract luxury sound design object with gentle organic asymmetry, like resonating air caught in motion. Iridescent violet, lavender, periwinkle, bright frost along the upper contours, richly saturated indigo plum at the base. Intricate fine ridges curve around the form with a sense of flow. Soft shadows within folds, optically clear glossy highlights, premium 3D studio render. Three-quarter view. Center the complete isolated object in a square canvas, near filling the frame. Transparent background. No text, scenery, graphics or interface.
-
-</details>
+The example reply and activation trace were generated locally by the Haru browser model using a synthesized prompt and reference voice. The published sample contains Haru’s output. The ternary experiment used the same inputs and seed.
