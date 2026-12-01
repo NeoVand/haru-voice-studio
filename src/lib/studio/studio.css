@@ -137,68 +137,108 @@ p {
 	margin: 0 auto;
 }
 .conversation {
-	padding: clamp(29px, 4.5vh, 54px) 0 clamp(23px, 3.5vh, 42px);
+	padding: clamp(24px, 3.6vh, 38px) 0 clamp(22px, 3.2vh, 36px);
 }
 .transcript-caption {
 	display: flex;
 	align-items: center;
-	gap: 9px;
+	gap: 8px;
+	max-width: 75ch;
+	color: var(--faint);
 	font-size: 12px;
-	font-weight: 550;
-	color: var(--muted);
+}
+.transcript-caption h2 {
+	margin: 0 5px 0 0;
+	color: var(--ink);
+	font: 500 19px/1.35 var(--display);
+	letter-spacing: -0.035em;
 }
 .status-light {
-	width: 6px;
-	height: 6px;
+	width: 5px;
+	height: 5px;
+	flex: none;
 	border-radius: 50%;
-	border: 1px solid #bca693;
+	background: #a49179;
 }
 .status-light.live {
 	background: #9bc6a6;
-	border-color: #9bc6a6;
+}
+.transcript-trigger,
+.follow-latest {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 5px;
+	min-height: 30px;
+	color: var(--muted);
+	font-size: 12px;
 }
 .transcript-trigger {
-	display: inline-grid;
-	place-items: center;
-	width: 32px;
-	height: 28px;
-	color: var(--faint);
+	margin-left: auto;
+}
+.follow-latest {
+	color: var(--accent);
 }
 .transcript-body {
-	max-width: 790px;
-	margin: 8px 0 22px;
+	max-width: 75ch;
+	height: 110px;
+	margin: 9px 0 16px;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
+	scrollbar-color: #475653 transparent;
 }
-.transcript-body p {
-	font: 400 clamp(25px, 2.65vw, 39px)/1.2 var(--display);
-	letter-spacing: -0.032em;
+.transcript-body.live-log {
+	display: flex;
+	flex-direction: column-reverse;
+}
+.transcript-body > * {
+	flex: none;
+	min-height: 100%;
+}
+.transcript-lines {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.transcript-row {
+	display: grid;
+	grid-template-columns: 66px minmax(0, 1fr);
+	align-items: baseline;
+	padding: 3px 12px 3px 0;
+	color: #dddcd1;
+	font: 400 16px/1.45 var(--sans);
 	overflow-wrap: anywhere;
-	color: var(--ink);
 }
-.transcript-body p.empty {
-	color: var(--muted);
+.transcript-row time {
+	color: var(--faint);
+	font: 400 11px/1.3 var(--mono);
+	font-variant-numeric: tabular-nums;
+}
+.transcript-row.current time,
+.transcript-row.current .phrase {
+	color: #eac79f;
+}
+.transcript-row > span,
+.phrase {
+	white-space: pre-wrap;
 }
 .phrase {
-	display: inline;
-	padding: 0;
-	white-space: pre-wrap;
-	font: inherit;
+	justify-self: start;
 	text-align: left;
+	font: inherit;
 	color: inherit;
 }
 .phrase:hover {
 	text-decoration: underline;
-	text-underline-offset: 6px;
-	text-decoration-color: #8f8d7b;
+	text-underline-offset: 4px;
+	text-decoration-color: #a28665;
 }
-.recorded-words .upcoming {
-	color: #aaa99b;
-}
-.recorded-words .current {
-	color: #f0c59b;
-	text-decoration: underline;
-	text-underline-offset: 6px;
-	text-decoration-color: #a17f5c;
-	text-decoration-thickness: 1px;
+.transcript-body .empty,
+.reading .empty {
+	padding: 4px 0;
+	color: var(--faint);
+	font: 400 15px/1.5 var(--sans);
 }
 .controls {
 	display: flex;
@@ -611,9 +651,57 @@ p {
 	min-height: 40px;
 }
 .transcript-dialog .reading {
-	padding: 22px 0;
+	max-height: min(52svh, 520px);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	margin: 17px 0 12px;
+	padding: 10px 0;
+	border-block: 1px solid var(--rule);
+	scrollbar-width: thin;
+}
+.transcript-dialog .transcript-row {
+	padding-block: 6px;
+	font-size: 15px;
+}
+.transcript-pages {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	color: var(--muted);
+	font-size: 12px;
+}
+.transcript-pages button {
+	min-height: 32px;
 	color: var(--ink);
-	font: 400 22px/1.5 var(--display);
+}
+.transcript-pages button:disabled {
+	color: var(--faint);
+}
+@media (min-width: 960px) {
+	.conversation {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		column-gap: clamp(35px, 5vw, 80px);
+	}
+	.transcript-caption,
+	.transcript-body {
+		grid-column: 1;
+		max-width: min(100%, 680px);
+	}
+	.transcript-body {
+		grid-row: 2;
+		margin-bottom: 0;
+	}
+	.conversation .controls {
+		grid-row: 2;
+		grid-column: 2;
+		align-self: start;
+		padding-top: 9px;
+	}
+	.conversation > .status-controls,
+	.conversation > .deck-status {
+		grid-column: 1 / -1;
+	}
 }
 @media (max-width: 700px) {
 	.studio {
@@ -658,9 +746,12 @@ p {
 		margin-top: 5px;
 		margin-bottom: 17px;
 	}
-	.transcript-body p {
-		font-size: 23px;
-		line-height: 1.36;
+	.transcript-row {
+		grid-template-columns: 55px minmax(0, 1fr);
+		font-size: 15px;
+	}
+	.transcript-caption h2 {
+		font-size: 18px;
 	}
 	.controls {
 		gap: 9px 17px;

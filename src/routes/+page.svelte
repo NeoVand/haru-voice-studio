@@ -5,7 +5,8 @@
 	import { defaultSettings, normalizeSettings, type HaruSettings } from '#lib/haru/settings.ts';
 	import type { VoiceReference } from '#lib/haru/audio.ts';
 	import type { HaruTrace } from '#lib/haru/trace.ts';
-	import { PAD, EOP, EOS } from '#lib/haru/sampling.ts';
+	import { PAD, EOP } from '#lib/haru/sampling.ts';
+	import { Transcript, transcriptTime, type TranscriptLine } from '#lib/studio/transcript.ts';
 	import referenceTrace from '#lib/studio/reference-trace.json';
 	import ConversationScore from '#lib/studio/ConversationScore.svelte';
 	import Icon from '#lib/studio/Icon.svelte';
@@ -13,28 +14,17 @@
 	import '#lib/studio/studio.css';
 
 	const recordedFrames: HaruTrace[] = referenceTrace;
-	const speechTokens = recordedFrames.filter(
-		({ tokenId }) => tokenId !== PAD && tokenId !== EOP && tokenId !== EOS
-	);
-	const phrases: { first: number; last: number; text: string; tokens: HaruTrace[] }[] = [];
-	for (const token of speechTokens) {
-		const previous = phrases.at(-1);
-		if (previous && token.frame === previous.last + 1) {
-			previous.tokens.push(token);
-			previous.text += token.token;
-			previous.last = token.frame;
-		} else phrases.push({ first: token.frame, last: token.frame, text: token.token, tokens: [token] });
-	}
-	const phraseMarkers = phrases
-		.filter((_, i) => i === 0 || i === phrases.length - 1)
-		.map((phrase) => ({
-			frame: phrase.first,
-			label: phrase.text.trim().split(/[^\p{L}\p{N}’']+/u)[0],
-			text: phrase.text.trim()
+	const exampleLog = new Transcript();
+	for (const frame of recordedFrames) exampleLog.append(frame.frame, frame.tokenId, frame.token);
+	const phraseMarkers = exampleLog.lines
+		.filter((_, i, lines) => i === 0 || i === lines.length - 1)
+		.map((line) => ({
+			frame: line.first,
+			label: line.text.split(/[^\p{L}\p{N}’']+/u)[0],
+			text: line.text
 		}));
-
 	const frameRate = 7.5;
-	const greetingStart = Math.max(1, (speechTokens[0]?.frame ?? 1) - 2);
+	const greetingStart = Math.max(1, (exampleLog.lines[0]?.first ?? 1) - 2);
 	const initialExampleFrame =
 		recordedFrames.find(
 			(frame) =>
@@ -59,6 +49,17 @@
 	let draftReference = $state.raw<VoiceReference | null>(null);
 	let dialogOpen = $state(false);
 	let transcriptOpen = $state(false);
+	let detailsOpen = $state(false);
+	const previewSize = 16;
+	const pageSize = 36;
+	let book = new Transcript();
+	let preview = $state.raw<TranscriptLine[]>([]);
+	let archive = $state.raw<TranscriptLine[]>([]);
+	let pageIndex = $state(0);
+	let pageCount = $state(1);
+	let readingPast = $state(false);
+	let previewBox: HTMLElement | undefined;
+	let archiveBox: HTMLElement | undefined;
 	let session = $state.raw<VoiceSession>();
 	let snapshot = $state.raw<SessionSnapshot>(initialSession);
 	let history = $state.raw<HaruTrace[]>([]);
@@ -66,29 +67,19 @@
 	let outputMuted = $state(false);
 	let startedAt = 0;
 	let exampleMuted = $state(false);
-	const transcriptSectionId = $props.id();
 	let busy = $derived(snapshot.phase === 'loading' || snapshot.phase === 'connecting');
 	let live = $derived(snapshot.phase === 'live');
 	let recorded = $derived(example);
-	let transcriptText = $derived(
-		recorded
-			? phrases
-					.map((phrase) => phrase.text)
-					.join('')
-					.trim()
-			: snapshot.transcript.trim()
-	);
+	let visibleLines = $derived(recorded ? exampleLog.lines : preview);
 	let ended = $derived(!live && !busy && !recorded && history.length > 0);
 	let sourceFrames = $derived(recorded ? recordedFrames : history);
 	let playheadFrame = $derived(
 		recorded ? playhead : ended ? (heldSessionFrame ?? history.at(-1)?.frame) : undefined
 	);
-	let activeFrameNumber = $derived(playheadFrame);
+
 	let lastFrame = $derived(
 		inspectedTrace ??
-			(activeFrameNumber === undefined
-				? undefined
-				: sourceFrames.find((row) => row.frame === activeFrameNumber)) ??
+			(playheadFrame === undefined ? undefined : sourceFrames[playheadFrame - (sourceFrames[0]?.frame ?? 1)]) ??
 			sourceFrames.at(-1)
 	);
 	let cursor = $derived(lastFrame?.frame ?? 0);
@@ -137,7 +128,11 @@
 			if (next.phase === 'live' && snapshot.phase !== 'live') startedAt = Date.now();
 			if (startedAt) elapsed = Math.floor((Date.now() - startedAt) / 1000);
 			if (next.phase !== 'live') startedAt = 0;
-			if (next.trace && next.trace !== snapshot.trace) history = [...history.slice(-95), next.trace];
+			if (next.trace && next.trace !== snapshot.trace) {
+				const trace = next.trace;
+				history = history.length < 96 ? [...history, trace] : [...history.slice(1), trace];
+				if (book.append(trace.frame, trace.tokenId, next.textDelta)) refreshTranscript();
+			}
 			snapshot = next;
 		});
 		return () => {
@@ -145,6 +140,60 @@
 			session?.dispose();
 		};
 	});
+
+	function attachPreview(node: HTMLElement) {
+		previewBox = node;
+		return () => { previewBox = undefined; };
+	}
+
+	function attachArchive(node: HTMLElement) {
+		archiveBox = node;
+		return () => { archiveBox = undefined; };
+	}
+
+	function refreshTranscript() {
+		if (!readingPast) preview = book.lines.slice(-previewSize);
+		if (transcriptOpen) refreshArchive();
+	}
+
+	function onPreviewScroll() {
+		if (recorded || busy || !previewBox) return;
+		// A reversed scroll container keeps a zero offset at the newest line, including
+		// when words wrap. Freeze the visible entries while someone reads earlier lines.
+		const away = Math.abs(previewBox.scrollTop) > 5;
+		if (away !== readingPast) {
+			readingPast = away;
+			if (!away) preview = book.lines.slice(-previewSize);
+		}
+	}
+
+	function followLatest() {
+		readingPast = false;
+		preview = book.lines.slice(-previewSize);
+		if (previewBox) previewBox.scrollTop = 0;
+	}
+
+	function refreshArchive() {
+		const lines = (recorded ? exampleLog : book).lines;
+		pageCount = Math.max(1, Math.ceil(lines.length / pageSize));
+		const start = pageIndex * pageSize;
+		if (archive.length < pageSize || start + pageSize >= lines.length) {
+			archive = lines.slice(start, start + pageSize);
+		}
+	}
+
+	function showPage(index: number) {
+		const lines = (recorded ? exampleLog : book).lines;
+		pageIndex = index;
+		pageCount = Math.max(1, Math.ceil(lines.length / pageSize));
+		archive = lines.slice(index * pageSize, (index + 1) * pageSize);
+		if (archiveBox) archiveBox.scrollTop = 0;
+	}
+
+	function openTranscript() {
+		showPage(0);
+		transcriptOpen = true;
+	}
 
 	function openSettings() {
 		draftSettings = normalizeSettings($state.snapshot(settings));
@@ -240,10 +289,14 @@
 			return;
 		}
 		pauseExample();
+		scoreView?.clearReading();
 		example = false;
 		inspectedTrace = null;
 		heldSessionFrame = null;
 		history = [];
+		book = new Transcript();
+		preview = [];
+		readingPast = false;
 		elapsed = 0;
 		outputMuted = false;
 		session.setVolume(1);
@@ -264,7 +317,7 @@
 	}
 
 	function downloadTranscript() {
-		const url = URL.createObjectURL(new Blob([transcriptText], { type: 'text/plain;charset=utf-8' }));
+		const url = URL.createObjectURL(new Blob([(recorded ? exampleLog : book).toText()], { type: 'text/plain;charset=utf-8' }));
 		const link = document.createElement('a');
 		link.href = url;
 		link.download = 'haru-transcript.txt';
@@ -312,58 +365,41 @@
 	<div class="workspace">
 		<section class="conversation" aria-label="Conversation">
 			<div class="transcript-caption">
+				<h2>Haru’s transcript</h2>
 				<span class={['status-light', { live }]}></span>
-				<span>
-					{recorded
-						? 'Recorded example'
-						: live
-							? 'Live conversation'
-							: ended
-								? 'Session transcript'
-								: 'Conversation'}
-				</span>
-				<button
-					type="button"
-					class="transcript-trigger"
-					aria-label="Transcript"
-					title="Open full transcript"
-					onclick={() => {
-						transcriptOpen = true;
-					}}
-				>
-					<Icon name="transcript" size={16} />
+				<span>{recorded ? 'Recorded example' : live ? 'Live' : ended ? 'Session ended' : 'Session'}</span>
+				{#if readingPast && !recorded}
+					<button class="follow-latest" type="button" onclick={followLatest}>Latest ↓</button>
+				{/if}
+				<button type="button" class="transcript-trigger" aria-label="Transcript" title="Open full transcript" onclick={openTranscript}>
+					<Icon name="transcript" size={15} /> View all
 				</button>
 			</div>
-			<div class="transcript-body" id={transcriptSectionId}>
-				{#if recorded}
-					<p class="recorded-words">
-						{#each phrases as phrase, i (phrase.first)}{i ? ' ' : ''}<button
-								class="phrase"
-								type="button"
-								disabled={!session}
-								title={'Go to frame ' + phrase.first}
-								aria-label={'Go to “' + phrase.text.trim() + '”'}
-								onclick={() => scrub(phrase.first)}
-							>
-								{#each phrase.tokens as item (item.frame)}<span
-										class={{ current: item.frame === cursor, upcoming: item.frame > cursor }}
-									>
-										{item.frame === phrase.first ? item.token.trimStart() : item.token}
-									</span>{/each}
-							</button>{/each}
-					</p>
-				{:else if snapshot.transcript.trim()}
-					<p>{snapshot.transcript.trim()}</p>
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex (The scrollable live log needs a keyboard entry point.) -->
+			<section
+				tabindex={recorded ? undefined : 0}
+				class={['transcript-body', { 'live-log': !recorded }]}
+				aria-label="Transcript entries"
+				{@attach attachPreview}
+				onscroll={onPreviewScroll}
+			>
+				{#if visibleLines.length}
+					<ol class="transcript-lines">
+						{#each visibleLines as line (line.first)}
+							<li class={['transcript-row', { current: recorded && cursor >= line.first && cursor <= line.last }]}>
+								<time datetime={'PT' + ((line.first - 1) / frameRate).toFixed(3) + 'S'}>{transcriptTime(line.first)}</time>
+								{#if recorded}
+									<button class="phrase" type="button" disabled={!session} aria-label={'Go to “' + line.text + '”'} onclick={() => scrub(line.first)}>{line.text}</button>
+								{:else}
+									<span class="words">{line.text}</span>
+								{/if}
+							</li>
+						{/each}
+					</ol>
 				{:else}
-					<p class="empty">
-						{live
-							? 'Haru is listening.'
-							: busy
-								? 'Preparing your conversation.'
-								: 'Haru’s words will appear here.'}
-					</p>
+					<p class="empty">{live ? 'Listening for Haru’s first words…' : busy ? 'Preparing your conversation…' : 'Haru’s words will appear here.'}</p>
 				{/if}
-			</div>
+			</section>
 			<div class="controls">
 				<div class="call-group">
 					<button
@@ -452,6 +488,7 @@
 			<ConversationScore
 				bind:this={scoreView}
 				history={sourceFrames}
+				transcriptAt={(frame: number) => (recorded ? exampleLog : book).near(frame)}
 				markers={recorded ? phraseMarkers : []}
 				playhead={playheadFrame}
 				{recorded}
@@ -464,68 +501,69 @@
 			/>
 		{/key}
 
-		<details class="notes">
+		<details class="notes" bind:open={detailsOpen}>
 			<summary><Icon name="sliders" size={15} /> Session details <Icon name="chevron" size={13} /></summary>
-			<div class="notes-content">
-				<p class="score-method">
-					The audio lanes share a linear RMS scale, with up to sixteen 8.33 ms measurements per model frame.
-					The hidden-state heatmap measures groups of 40 features every third frame. Blank columns are
-					unsampled.
-				</p>
-				<div>
-					<h2>
-						{inspectedTrace !== null ? 'Inspected frame' : recorded ? 'Example frame' : 'Session frame'}
-					</h2>
-					<dl class="frame-data">
-						<div>
-							<dt>Frame</dt>
-							<dd>{lastFrame?.frame ?? '—'}</dd>
-						</div>
-						<div>
-							<dt>Inference / frame budget</dt>
-							<dd>{stepMs == null ? '—' : Math.round(stepMs) + ' ms'} / 133 ms</dd>
-						</div>
-						<div>
-							<dt>Token</dt>
-							<dd class="token" title={lastFrame ? 'Token ' + lastFrame.tokenId : undefined}>
-								{sessionToken}
-							</dd>
-						</div>
-					</dl>
-				</div>
-				<div>
-					<h2>Audio playback</h2>
-					{#if !recorded && snapshot.playback}
+			{#if detailsOpen}
+				<div class="notes-content">
+					<p class="score-method">
+						The audio lanes share a linear RMS scale, with up to sixteen 8.33 ms measurements per model frame.
+						State change compares the strengths of 64 groups in the final hidden layer at 0.4-second intervals.
+					</p>
+					<div>
+						<h2>
+							{inspectedTrace !== null ? 'Inspected frame' : recorded ? 'Example frame' : 'Session frame'}
+						</h2>
 						<dl class="frame-data">
 							<div>
-								<dt>Buffer</dt>
-								<dd>{Math.round(snapshot.playback.bufferMs)} ms</dd>
+								<dt>Frame</dt>
+								<dd>{lastFrame?.frame ?? '—'}</dd>
 							</div>
 							<div>
-								<dt>Gaps</dt>
-								<dd>{snapshot.playback.gaps}</dd>
+								<dt>Inference / frame budget</dt>
+								<dd>{stepMs == null ? '—' : Math.round(stepMs) + ' ms'} / 133 ms</dd>
 							</div>
 							<div>
-								<dt>Last gap</dt>
-								<dd>{Math.round(snapshot.playback.lastGapMs)} ms</dd>
+								<dt>Token</dt>
+								<dd class="token" title={lastFrame ? 'Token ' + lastFrame.tokenId : undefined}>
+									{sessionToken}
+								</dd>
 							</div>
 						</dl>
-					{:else}
-						<p>
-							{recorded
-								? 'The example plays from a recording. Live sessions report buffer depth and playback gaps here.'
-								: 'Playback measurements appear once the first audio frame is scheduled.'}
-						</p>
-					{/if}
+					</div>
+					<div>
+						<h2>Audio playback</h2>
+						{#if !recorded && snapshot.playback}
+							<dl class="frame-data">
+								<div>
+									<dt>Buffer</dt>
+									<dd>{Math.round(snapshot.playback.bufferMs)} ms</dd>
+								</div>
+								<div>
+									<dt>Gaps</dt>
+									<dd>{snapshot.playback.gaps}</dd>
+								</div>
+								<div>
+									<dt>Last gap</dt>
+									<dd>{Math.round(snapshot.playback.lastGapMs)} ms</dd>
+								</div>
+							</dl>
+						{:else}
+							<p>
+								{recorded
+									? 'The example plays from a recording. Live sessions report buffer depth and playback gaps here.'
+									: 'Playback measurements appear once the first audio frame is scheduled.'}
+							</p>
+						{/if}
+					</div>
+					<div>
+						<h2>Haru-4B</h2>
+						<p>24 kHz duplex audio, 7.5 model frames per second. Audio and inference stay on your device.</p>
+						<a href="https://huggingface.co/higurashi-ai/Haru-4B" target="_blank" rel="noreferrer">
+							Model card <Icon name="arrow-up-right" size={12} />
+						</a>
+					</div>
 				</div>
-				<div>
-					<h2>Haru-4B</h2>
-					<p>24 kHz duplex audio, 7.5 model frames per second. Audio and inference stay on your device.</p>
-					<a href="https://huggingface.co/higurashi-ai/Haru-4B" target="_blank" rel="noreferrer">
-						Model card <Icon name="arrow-up-right" size={12} />
-					</a>
-				</div>
-			</div>
+			{/if}
 		</details>
 	</div>
 </main>
@@ -554,8 +592,26 @@
 				<Icon name="close" size={19} />
 			</button>
 		</header>
-		<p class="reading">{transcriptText || 'Haru’s words will appear here.'}</p>
-		{#if transcriptText}<button type="button" class="download" onclick={downloadTranscript}>
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard readers can scroll this pane independently of the page controls.) -->
+		<div class="reading" role="region" aria-label="Transcript page" tabindex="0" {@attach attachArchive}>
+			{#if archive.length}
+				<ol class="transcript-lines">
+					{#each archive as line (line.first)}
+						<li class="transcript-row"><time datetime={'PT' + ((line.first - 1) / frameRate).toFixed(3) + 'S'}>{transcriptTime(line.first)}</time><span class="words">{line.text}</span></li>
+					{/each}
+				</ol>
+			{:else}
+				<p class="empty">Haru’s words will appear here.</p>
+			{/if}
+		</div>
+		{#if pageCount > 1}
+			<nav class="transcript-pages" aria-label="Transcript pages">
+				<button type="button" disabled={pageIndex === 0} onclick={() => showPage(pageIndex - 1)}>Previous</button>
+				<span>Page {pageIndex + 1} of {pageCount}</span>
+				<button type="button" disabled={pageIndex + 1 >= pageCount} onclick={() => showPage(pageIndex + 1)}>Next</button>
+			</nav>
+		{/if}
+		{#if archive.length}<button type="button" class="download" onclick={downloadTranscript}>
 				<Icon name="download" size={15} /> Save transcript
 			</button>{/if}
 	</dialog>

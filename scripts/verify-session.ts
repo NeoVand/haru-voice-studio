@@ -15,6 +15,7 @@ interface PlayedFrame {
 	duration: number;
 	scheduled: number;
 	received: number;
+	pageTime: number;
 }
 declare global {
 	interface Window { haruPlayback: PlayedFrame[] }
@@ -35,6 +36,7 @@ function capturePlayback() {
 				duration: buffer.duration,
 				scheduled: Math.max(args[0] ?? received, received),
 				received,
+				pageTime: performance.now(),
 				rms: Math.sqrt(samples.reduce((sum, value) => sum + value * value, 0) / samples.length),
 				finite: samples.every(Number.isFinite),
 				peak: samples.reduce((peak, value) => Math.max(peak, Math.abs(value)), 0)
@@ -172,9 +174,16 @@ try {
 	await dialog.getByLabel('Session frame limit').fill(String(frameLimit));
 	await dialog.getByLabel('Random seed').fill('123');
 	await dialog.getByRole('button', { name: 'Save settings' }).click();
-	for (const cached of hosted ? [false, true] : [false]) {
-		checkCachedWeights = cached;
-		if (cached) await page.reload({ waitUntil: 'networkidle' });
+	const sessions = ['fresh'];
+	if (args.includes('--restart')) sessions.push('warm');
+	if (hosted) sessions.push('cached');
+	for (const mode of sessions) {
+		checkCachedWeights = mode !== 'fresh';
+		if (mode === 'cached') await page.reload({ waitUntil: 'networkidle' });
+		const started = await page.evaluate(() => {
+			window.haruPlayback = [];
+			return performance.now();
+		});
 		await page.getByRole('button', { name: 'Start session' }).click();
 		await page.waitForFunction(
 			(limit) => window.haruPlayback.length >= limit || document.querySelector('[role="alert"]')?.textContent?.trim(),
@@ -189,21 +198,27 @@ try {
 		assert.ok(frames.some((frame) => frame.peak > 0), 'The generated audio is entirely zero');
 		assert.deepEqual(externalRequests, [], 'Unexpected network requests');
 		await page.getByRole('slider', { name: 'Session trace position' }).waitFor();
-		// By the third live frame the worker has supplied both acoustic streams and a hidden-state sample.
-		await page.waitForFunction(() => {
+		// A state change needs two measured hidden profiles (frames 1 and 4).
+		await page.waitForFunction((limit) => {
 			const streams = document.querySelector('canvas[data-streams]')?.getAttribute('data-streams');
-			return ['inputRms', 'outputRms', 'hidden'].every((name) => streams?.includes(name));
-		});
+			const required = limit < 4 ? ['inputRms', 'outputRms'] : ['inputRms', 'outputRms', 'hidden'];
+			return required.every((name) => streams?.includes(name));
+		}, frameLimit);
 		await page.getByRole('button', { name: 'Transcript', exact: true }).click();
-		const transcript = await page.getByRole('dialog').locator('.reading').innerText();
-		assert.ok(transcript.trim(), 'Haru did not emit any speech text.');
+		const reading = page.getByRole('dialog').locator('.reading');
+		await reading.locator('time').first().waitFor();
+		const transcript = await reading.innerText();
+		assert.match(transcript, /\d+:\d{2}/, 'Haru did not timestamp its speech.');
 		console.log(JSON.stringify({
 			gpu: adapter.vendor,
 			frames: frameLimit,
 			transcript,
+			mode,
+			startToFirstFrameMs: Math.round(frames[0].pageTime - started),
 			cached: checkCachedWeights,
 			...measurePlayback(frames)
 		}, null, 2));
+		await page.getByRole('button', { name: 'Close transcript' }).click();
 	}
 	if (hosted) {
 		assert.equal(fetchedWeights.size, 14, 'Expected fourteen distinct weight downloads with a shared vocabulary table.');

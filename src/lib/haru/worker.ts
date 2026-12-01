@@ -118,6 +118,12 @@ class Conversation {
 		this.dec = emptyState(audio.decoder);
 	}
 
+	dispose() {
+		for (const state of [this.enc, this.dec, this.backbone]) {
+			for (const tensor of Object.values(state)) tensor.dispose();
+		}
+	}
+
 	private async codec(which: 'encoder' | 'decoder', data: Float32Array) {
 		const state = which === 'encoder' ? this.enc : this.dec;
 		const feeds = {
@@ -306,7 +312,7 @@ class Conversation {
 	}
 }
 
-async function load(root: string, settings: HaruSettings) {
+async function load(root: string) {
 	report('Checking WebGPU');
 	const gpu = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
 	if (!gpu)
@@ -390,15 +396,24 @@ async function load(root: string, settings: HaruSettings) {
 			);
 		}
 	}
-	return new Conversation(models, tokenizer, audio, settings, (await encoderMatches) ? new EncoderSilence() : null);
+	return { models, tokenizer, audio, supportsSilence: await encoderMatches };
 }
 
+let loaded: Awaited<ReturnType<typeof load>> | null = null;
 let conversation: Conversation | null = null;
 self.onmessage = async ({ data }: MessageEvent<EngineRequest>) => {
 	try {
+		if (data.kind === 'reset') {
+			conversation?.dispose();
+			conversation = null;
+			return;
+		}
 		let frame: HaruFrame;
 		if (data.kind === 'start') {
-			conversation = await load(data.modelRoot, data.settings);
+			if (conversation) throw new Error('This conversation has already started.');
+			loaded ??= await load(data.modelRoot);
+			const { models, tokenizer, audio, supportsSilence } = loaded;
+			conversation = new Conversation(models, tokenizer, audio, data.settings, supportsSilence ? new EncoderSilence() : null);
 			frame = await conversation.start(data.reference);
 		} else {
 			if (!conversation) throw new Error('Start the conversation before sending audio.');

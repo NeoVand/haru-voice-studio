@@ -2,19 +2,21 @@ import type { HaruTrace } from '../haru/trace';
 
 export type ScoreSignal = 'outputRms' | 'inputRms' | 'hidden';
 
+export interface StateChange {
+	frame: number;
+	percent: number;
+	/** Index of the group with the largest absolute change in RMS. */
+	group: number;
+	before: number;
+	after: number;
+}
+
 export interface ScoreHit {
 	frame: number;
 	time: number;
 	signal: ScoreSignal;
-	group: number | null;
 	value: number | null;
-}
-
-interface Envelope {
-	/** Center of each measured audio interval, in model-frame coordinates. */
-	centers: number[];
-	levels: number[];
-	widths: number[];
+	change: StateChange | null;
 }
 
 export interface Score {
@@ -23,73 +25,105 @@ export interface Score {
 	available: ScoreSignal[];
 	rmsCeiling: number;
 	frames: Map<number, HaruTrace>;
-	voice: Envelope;
-	microphone: Envelope;
-	hidden: HaruTrace[];
+	changes: Map<number, StateChange>;
+	peak: StateChange | null;
+	voicePeak: StateChange | null;
+	changeCeiling: number;
 }
 
 const FPS = 7.5;
+const SAMPLE_INTERVAL = 3;
 const GROUPS = 64;
-const HEAT_INSET = 0.12;
 const SIGNALS: ScoreSignal[] = ['outputRms', 'inputRms', 'hidden'];
 
 function validLevel(value: number | null | undefined): value is number {
 	return typeof value === 'number' && Number.isFinite(value) && value >= 0;
 }
 
-function addAudioFrame(
-	envelope: Envelope,
-	frame: number,
-	bins: number[] | undefined,
-	rms: number | null
-) {
-	const values = bins?.length ? bins : [rms];
-	const cell = 1 / values.length;
-	for (let i = 0; i < values.length; i++) {
-		const value = values[i];
-		if (!validLevel(value)) continue;
-		envelope.centers.push(frame + (i + 0.5) * cell);
-		envelope.levels.push(value);
-		envelope.widths.push(cell);
+// Frames are immutable after publication. Keep only weak references as the live window rolls.
+const summaries = new WeakMap<HaruTrace, { peak: number; voice: boolean; mic: boolean }>();
+function audioSummary(row: HaruTrace) {
+	let summary = summaries.get(row);
+	if (summary) return summary;
+	let peak = 0;
+	function scan(bins: number[] | undefined, rms: number | null) {
+		let present = false;
+		for (const value of bins?.length ? bins : [rms]) {
+			if (!validLevel(value)) continue;
+			present = true;
+			peak = Math.max(peak, value);
+		}
+		return present;
 	}
+	const voice = scan(row.outputEnvelope, row.outputRms);
+	const mic = scan(row.inputEnvelope, row.inputRms);
+	summary = { peak, voice, mic };
+	summaries.set(row, summary);
+	return summary;
 }
 
-/** Collect per-interval PCM RMS. Older traces supply one measurement per model frame. */
+/** Relative Euclidean distance between two consecutive profiles of 64 nonnegative group RMS values. */
+function compareStates(previous: HaruTrace, current: HaruTrace): StateChange | null {
+	const a = previous.hidden;
+	const b = current.hidden;
+	if (current.frame - previous.frame !== SAMPLE_INTERVAL || a?.length !== GROUPS || b?.length !== GROUPS) return null;
+	let referencePower = 0;
+	let differencePower = 0;
+	let largest = -1;
+	let group = 0;
+	for (let i = 0; i < GROUPS; i++) {
+		if (!validLevel(a[i]) || !validLevel(b[i])) return null;
+		const delta = b[i] - a[i];
+		referencePower += a[i] * a[i];
+		differencePower += delta * delta;
+		if (Math.abs(delta) > largest) {
+			largest = Math.abs(delta);
+			group = i;
+		}
+	}
+	if (referencePower === 0) return null;
+	return { frame: current.frame, percent: 100 * Math.sqrt(differencePower / referencePower), group, before: a[group], after: b[group] };
+}
+
 export function makeScore(history: readonly HaruTrace[]): Score {
 	const frames = new Map<number, HaruTrace>();
-	for (const sample of history) frames.set(sample.frame, sample);
-	const voice: Envelope = { centers: [], levels: [], widths: [] };
-	const microphone: Envelope = { centers: [], levels: [], widths: [] };
-	const hidden: HaruTrace[] = [];
+	const changes = new Map<number, StateChange>();
+	let peak: StateChange | null = null;
+	let voicePeak: StateChange | null = null;
+	let audioPeak = 0;
+	let hasVoice = false;
+	let hasMic = false;
+	let hasHidden = false;
 	let firstFrame = Infinity;
 	let lastFrame = -Infinity;
-	// Haru emits frames in chronological order. A missing frame never receives a synthetic level.
-	for (const sample of frames.values()) {
-		firstFrame = Math.min(firstFrame, sample.frame);
-		lastFrame = Math.max(lastFrame, sample.frame);
-		addAudioFrame(voice, sample.frame, sample.outputEnvelope, sample.outputRms);
-		addAudioFrame(microphone, sample.frame, sample.inputEnvelope, sample.inputRms);
-		if (sample.hidden?.length === GROUPS) hidden.push(sample);
+	for (const row of history) frames.set(row.frame, row);
+	for (const row of frames.values()) {
+		firstFrame = Math.min(firstFrame, row.frame);
+		lastFrame = Math.max(lastFrame, row.frame);
+		const summary = audioSummary(row);
+		audioPeak = Math.max(audioPeak, summary.peak);
+		hasVoice ||= summary.voice;
+		hasMic ||= summary.mic;
+		if (row.hidden?.length !== GROUPS) continue;
+		hasHidden = true;
+		const previous = frames.get(row.frame - SAMPLE_INTERVAL);
+		const change = previous && compareStates(previous, row);
+		if (change) {
+			changes.set(row.frame, change);
+			if (!peak || change.percent > peak.percent) peak = change;
+			if (row.outputRms > 0.002 && (!voicePeak || change.percent > voicePeak.percent)) voicePeak = change;
+		}
 	}
-	// Both audio lanes share one linear RMS scale. A quiet window keeps headroom for normal speech.
-	const peak = Math.max(
-		voice.levels.reduce((a, b) => Math.max(a, b), 0),
-		microphone.levels.reduce((a, b) => Math.max(a, b), 0)
-	);
-	const rmsCeiling = Math.max(0.3, Math.ceil(peak * 20) / 20);
 	const available: ScoreSignal[] = [];
-	if (voice.centers.length) available.push('outputRms');
-	if (microphone.centers.length) available.push('inputRms');
-	if (hidden.length) available.push('hidden');
+	if (hasVoice) available.push('outputRms');
+	if (hasMic) available.push('inputRms');
+	if (hasHidden) available.push('hidden');
 	return {
 		firstFrame: frames.size ? firstFrame : 1,
 		lastFrame: frames.size ? lastFrame : 0,
-		frames,
-		rmsCeiling,
-		voice,
-		microphone,
-		hidden,
-		available
+		frames, changes, peak, voicePeak, available,
+		rmsCeiling: Math.max(0.3, Math.ceil(audioPeak * 20) / 20),
+		changeCeiling: Math.max(25, Math.ceil((peak?.percent ?? 0) / 25) * 25)
 	};
 }
 
@@ -103,17 +137,13 @@ export function scoreX(score: Score, frame: number) {
 }
 
 export function scoreFrameAt(score: Score, fraction: number) {
-	return Math.max(
-		score.firstFrame,
-		Math.min(score.lastFrame, score.firstFrame + Math.floor(fraction * frameCount(score) + 1e-9))
-	);
+	return Math.max(score.firstFrame, Math.min(score.lastFrame, score.firstFrame + Math.floor(fraction * frameCount(score) + 1e-9)));
 }
 
 export function scoreTicks(score: Score, width: number): { time: number; x: number }[] {
 	if (!score.frames.size) return [];
 	const duration = frameCount(score) / FPS;
-	const labelSpacing = width < 600 ? 56 : 90;
-	const desiredSpacing = duration / Math.max(2, width / labelSpacing);
+	const desiredSpacing = duration / Math.max(2, width / (width < 600 ? 56 : 90));
 	const steps = [0.1, 0.25, 0.5, 1, 2, 4, 8, 15, 30, 60, 120, 300, 600];
 	const step = steps.find((spacing) => spacing >= desiredSpacing) ?? 3600;
 	const start = (score.firstFrame - 1) / FPS;
@@ -126,172 +156,153 @@ export function scoreTicks(score: Score, width: number): { time: number; x: numb
 	return ticks;
 }
 
-/** Vertical center of a hidden-state group in the three-lane plot, as a fraction. */
-export function scoreGroupY(group: number) {
-	const center = (Math.max(0, Math.min(GROUPS - 1, group)) + 0.5) / GROUPS;
-	return (2 + HEAT_INSET + (1 - 2 * HEAT_INSET) * center) / 3;
-}
-
-export function scoreHit(
-	score: Score,
-	x: number,
-	y: number,
-	width: number,
-	height: number
-): ScoreHit | null {
-	if (!score.frames.size || width <= 0 || height <= 0 || x < 0 || x > width || y < 0 || y > height)
-		return null;
+export function scoreHit(score: Score, x: number, y: number, width: number, height: number): ScoreHit | null {
+	if (!score.frames.size || width <= 0 || height <= 0 || x < 0 || x > width || y < 0 || y > height) return null;
 	const fraction = x / width;
 	const frame = scoreFrameAt(score, fraction);
 	const sample = score.frames.get(frame);
-	const lanePosition = (3 * y) / height;
-	const lane = Math.min(2, Math.floor(lanePosition));
-	const signal = SIGNALS[lane];
-	let group: number | null = null;
-	let value: number | null | undefined;
-	let sampleStart = frame - 1;
+	const signal = SIGNALS[Math.min(2, Math.floor(3 * y / height))];
 	if (signal === 'hidden') {
-		const relative = (lanePosition - lane - HEAT_INSET) / (1 - 2 * HEAT_INSET);
-		group = Math.min(GROUPS - 1, Math.max(0, Math.floor(relative * GROUPS)));
-		value = sample?.hidden?.[group];
-	} else {
-		const bins = signal === 'outputRms' ? sample?.outputEnvelope : sample?.inputEnvelope;
-		if (bins?.length) {
-			const subframe = Math.max(0, score.firstFrame + fraction * frameCount(score) - frame);
-			const bin = Math.min(bins.length - 1, Math.floor(subframe * bins.length + 1e-9));
-			sampleStart += bin / bins.length;
-			value = bins[bin];
-		} else {
-			value = sample?.[signal];
+		// A cursor between two readings shows the most recent completed comparison, with its actual timestamp.
+		let change: StateChange | null = null;
+		for (let offset = 0; offset < SAMPLE_INTERVAL && !change; offset++) {
+			change = score.changes.get(frame - offset) ?? null;
 		}
+		const observedFrame = change?.frame ?? frame;
+		return { frame: observedFrame, time: (observedFrame - 1) / FPS, signal, value: change?.percent ?? null, change };
 	}
-	return { frame, time: sampleStart / FPS, signal, group, value: validLevel(value) ? value : null };
+	const bins = signal === 'outputRms' ? sample?.outputEnvelope : sample?.inputEnvelope;
+	let value = sample?.[signal];
+	let sampleStart = frame - 1;
+	if (bins?.length) {
+		const subframe = Math.max(0, score.firstFrame + fraction * frameCount(score) - frame);
+		const bin = Math.min(bins.length - 1, Math.floor(subframe * bins.length + 1e-9));
+		sampleStart += bin / bins.length;
+		value = bins[bin];
+	}
+	return { frame, time: sampleStart / FPS, signal, value: validLevel(value) ? value : null, change: null };
 }
 
-const styles = {
-	voice: { rgb: '234, 202, 147', edge: '#efcd94' },
-	microphone: { rgb: '140, 207, 189', edge: '#91d4bf' }
-};
-
-/** The pair of bounds shows ±RMS about the centerline. Each knot is a measured interval. */
-function plotEnvelope(
-	ctx: CanvasRenderingContext2D,
-	score: Score,
-	envelope: Envelope,
-	width: number,
-	top: number,
-	laneHeight: number,
-	style: typeof styles.voice
-) {
-	const center = top + laneHeight * 0.5;
-	const radius = laneHeight * 0.44;
+/** Keep the peak measured in each visible horizontal pixel. Inspection retains all original audio bins. */
+function plotAudio(ctx: CanvasRenderingContext2D, score: Score, voice: boolean, width: number, height: number) {
+	const center = (voice ? 0.5 : 1.5) * height;
+	const gain = height * 0.44 / score.rmsCeiling;
 	const frameWidth = width / frameCount(score);
-	const { centers, levels, widths } = envelope;
-	const xAt = (index: number) => ((centers[index] - score.firstFrame) * width) / frameCount(score);
-	const extent = (index: number) => (radius * levels[index]) / score.rmsCeiling;
-	const fill = ctx.createLinearGradient(0, center - radius, 0, center + radius);
-	fill.addColorStop(0, 'rgba(' + style.rgb + ',.09)');
-	fill.addColorStop(0.5, 'rgba(' + style.rgb + ',.40)');
-	fill.addColorStop(1, 'rgba(' + style.rgb + ',.09)');
-	ctx.fillStyle = fill;
+	const xs: number[] = [];
+	const ys: number[] = [];
+	ctx.strokeStyle = voice ? '#efcd94' : '#91d4bf';
+	ctx.fillStyle = voice ? 'rgba(234,202,147,.25)' : 'rgba(140,207,189,.25)';
 	ctx.lineWidth = 1.05;
-	ctx.strokeStyle = style.edge;
 	ctx.lineJoin = 'round';
-
-	let start = 0;
-	while (start < centers.length) {
-		let end = start;
-		while (
-			end + 1 < centers.length &&
-			centers[end + 1] - centers[end] <= (widths[end] + widths[end + 1]) * 0.5 + 1e-8
-		)
-			end++;
-		const left = xAt(start) - frameWidth * widths[start] * 0.5;
-		const right = xAt(end) + frameWidth * widths[end] * 0.5;
-		const bounds = new Path2D();
-		bounds.moveTo(left, center - extent(start));
-		bounds.lineTo(xAt(start), center - extent(start));
-		// Interpolate between adjacent RMS bins without overshoot or invented carrier oscillations.
-		function edge(from: number, to: number, direction: number) {
-			for (let i = from; i !== to; i += direction) {
-				const next = i + direction;
-				const x0 = xAt(i);
-				const x1 = xAt(next);
-				const handle = (x1 - x0) * 0.3;
-				const y0 = center - direction * extent(i);
-				const y1 = center - direction * extent(next);
-				if (Math.abs(x1 - x0) < 1) bounds.lineTo(x1, y1);
-				else bounds.bezierCurveTo(x0 + handle, y0, x1 - handle, y1, x1, y1);
+	let left = 0;
+	let right = 0;
+	let pixel = -1;
+	function finish() {
+		if (!xs.length) return;
+		ctx.beginPath();
+		ctx.moveTo(left, center - ys[0]);
+		for (let i = 0; i < xs.length; i++) ctx.lineTo(xs[i], center - ys[i]);
+		ctx.lineTo(right, center - ys[ys.length - 1]);
+		ctx.lineTo(right, center + ys[ys.length - 1]);
+		for (let i = xs.length - 1; i >= 0; i--) ctx.lineTo(xs[i], center + ys[i]);
+		ctx.lineTo(left, center + ys[0]);
+		ctx.closePath();
+		ctx.fill();
+		ctx.stroke();
+		xs.length = ys.length = 0;
+		pixel = -1;
+	}
+	let previous = score.firstFrame - 1;
+	for (const row of score.frames.values()) {
+		if (row.frame !== previous + 1) finish();
+		previous = row.frame;
+		const bins = voice ? row.outputEnvelope : row.inputEnvelope;
+		const count = bins?.length || 1;
+		const cell = frameWidth / count;
+		const start = (row.frame - score.firstFrame) * frameWidth;
+		for (let i = 0; i < count; i++) {
+			const value = bins?.length ? bins[i] : (voice ? row.outputRms : row.inputRms);
+			if (!validLevel(value)) {
+				finish();
+				continue;
+			}
+			const x = start + (i + 0.5) * cell;
+			const nextPixel = Math.floor(x);
+			if (!xs.length) left = start + i * cell;
+			right = start + (i + 1) * cell;
+			if (nextPixel === pixel) {
+				const index = ys.length - 1;
+				if (value * gain > ys[index]) {
+					xs[index] = x;
+					ys[index] = value * gain;
+				}
+			} else {
+				pixel = nextPixel;
+				xs.push(x);
+				ys.push(value * gain);
 			}
 		}
-		edge(start, end, 1);
-		bounds.lineTo(right, center - extent(end));
-		bounds.lineTo(right, center + extent(end));
-		bounds.lineTo(xAt(end), center + extent(end));
-		edge(end, start, -1);
-		bounds.lineTo(left, center + extent(start));
-		bounds.closePath();
-		ctx.fill(bounds);
-		ctx.stroke(bounds);
-		start = end + 1;
 	}
+	finish();
 }
 
-// Color stops are absolute group RMS values. A given magnitude keeps the same color across a session.
-const HEAT_STOPS = [
-	[0, 28, 34, 51],
-	[1.6, 44, 49, 76],
-	[2.2, 62, 65, 94],
-	[2.7, 86, 77, 118],
-	[3.1, 117, 96, 145],
-	[3.7, 158, 125, 166],
-	[4.4, 193, 158, 182],
-	[6, 220, 195, 203],
-	[10, 233, 216, 211],
-	[16, 245, 232, 222]
-];
-const heatPalette = new Uint8Array(257 * 3);
-for (let i = 0; i <= 256; i++) {
-	const rms = i / 16;
-	const upper = HEAT_STOPS.findIndex((stop) => stop[0] >= rms);
-	const b = HEAT_STOPS[upper];
-	const a = HEAT_STOPS[Math.max(upper - 1, 0)];
-	const t = (rms - a[0]) / Math.max(0.001, b[0] - a[0]);
-	for (let c = 0; c < 3; c++) heatPalette[3 * i + c] = Math.round(a[c + 1] + (b[c + 1] - a[c + 1]) * t);
-}
-
-const heatAtlases = new WeakMap<Score, HTMLCanvasElement>();
-
-function heatAtlas(score: Score) {
-	const cached = heatAtlases.get(score);
-	if (cached) return cached;
-	const atlas = document.createElement('canvas');
-	atlas.width = score.hidden.length;
-	atlas.height = GROUPS;
-	const ctx = atlas.getContext('2d');
-	if (!ctx) return atlas;
-	const image = ctx.createImageData(atlas.width, GROUPS);
-	for (let i = 0; i < score.hidden.length; i++) {
-		const groups = score.hidden[i].hidden!;
-		for (let g = 0; g < GROUPS; g++) {
-			if (!validLevel(groups[g])) continue;
-			const color = 3 * Math.min(256, Math.round(16 * groups[g]));
-			const pixel = 4 * (g * atlas.width + i);
-			image.data[pixel] = heatPalette[color];
-			image.data[pixel + 1] = heatPalette[color + 1];
-			image.data[pixel + 2] = heatPalette[color + 2];
-			image.data[pixel + 3] = 255;
+function plotChanges(ctx: CanvasRenderingContext2D, score: Score, width: number, laneHeight: number) {
+	const floor = laneHeight * 2.87;
+	const range = laneHeight * 0.69;
+	const yAt = (change: StateChange) => floor - range * change.percent / score.changeCeiling;
+	ctx.strokeStyle = 'rgba(177,163,213,.18)';
+	ctx.beginPath();
+	ctx.moveTo(0, floor);
+	ctx.lineTo(width, floor);
+	ctx.stroke();
+	const gradient = ctx.createLinearGradient(0, floor - range, 0, floor);
+	gradient.addColorStop(0, 'rgba(192,174,227,.35)');
+	gradient.addColorStop(1, 'rgba(135,113,184,.045)');
+	const line = new Path2D();
+	const area = new Path2D();
+	const points = new Path2D();
+	let last = -Infinity;
+	let lastX = 0;
+	for (const change of score.changes.values()) {
+		const x = width * scoreX(score, change.frame);
+		const y = yAt(change);
+		if (change.frame !== last + SAMPLE_INTERVAL) {
+			if (Number.isFinite(last)) {
+				area.lineTo(lastX, floor);
+				area.closePath();
+			}
+			area.moveTo(x, floor);
+			area.lineTo(x, y);
+			line.moveTo(x, y);
+		} else {
+			line.lineTo(x, y);
+			area.lineTo(x, y);
 		}
+		points.moveTo(x + 1.6, y);
+		points.arc(x, y, 1.6, 0, 2 * Math.PI);
+		last = change.frame;
+		lastX = x;
 	}
-	ctx.putImageData(image, 0, 0);
-	heatAtlases.set(score, atlas);
-	return atlas;
+	if (!Number.isFinite(last)) return;
+	area.lineTo(lastX, floor);
+	area.closePath();
+	ctx.fillStyle = gradient;
+	ctx.fill(area);
+	ctx.strokeStyle = '#baaad7';
+	ctx.lineWidth = 1.4;
+	ctx.stroke(line);
+	ctx.fillStyle = '#d4c6e9';
+	ctx.fill(points);
+	if (score.peak) {
+		ctx.beginPath();
+		ctx.arc(width * scoreX(score, score.peak.frame), yAt(score.peak), 3.4, 0, 2 * Math.PI);
+		ctx.fillStyle = '#17171e';
+		ctx.fill();
+		ctx.stroke();
+	}
 }
 
-const previousPaints = new WeakMap<
-	HTMLCanvasElement,
-	{ score: Score; width: number; height: number; dpr: number }
->();
+const previousPaints = new WeakMap<HTMLCanvasElement, { score: Score; width: number; height: number; dpr: number }>();
 
 export function paintScore(canvas: HTMLCanvasElement, score: Score) {
 	const width = canvas.clientWidth;
@@ -299,13 +310,7 @@ export function paintScore(canvas: HTMLCanvasElement, score: Score) {
 	if (!width || !height) return;
 	const dpr = Math.min(1.5, window.devicePixelRatio || 1);
 	const previous = previousPaints.get(canvas);
-	if (
-		previous?.score === score &&
-		previous.width === width &&
-		previous.height === height &&
-		previous.dpr === dpr
-	)
-		return;
+	if (previous?.score === score && previous.width === width && previous.height === height && previous.dpr === dpr) return;
 	const w = Math.round(width * dpr);
 	const h = Math.round(height * dpr);
 	if (canvas.width !== w) canvas.width = w;
@@ -330,18 +335,7 @@ export function paintScore(canvas: HTMLCanvasElement, score: Score) {
 		ctx.lineTo(width, base);
 	}
 	ctx.stroke();
-	plotEnvelope(ctx, score, score.voice, width, 0, laneHeight, styles.voice);
-	plotEnvelope(ctx, score, score.microphone, width, laneHeight, laneHeight, styles.microphone);
-	if (score.hidden.length) {
-		// One thin column spans the actual sampled frame only. Unsampled frames remain clear.
-		const top = (2 + HEAT_INSET) * laneHeight;
-		const band = laneHeight * (1 - 2 * HEAT_INSET);
-		const atlas = heatAtlas(score);
-		const cellWidth = width / frameCount(score);
-		ctx.imageSmoothingEnabled = false;
-		for (let i = 0; i < score.hidden.length; i++) {
-			const x = (score.hidden[i].frame - score.firstFrame) * cellWidth;
-			ctx.drawImage(atlas, i, 0, 1, GROUPS, x, top, cellWidth, band);
-		}
-	}
+	plotAudio(ctx, score, true, width, laneHeight);
+	plotAudio(ctx, score, false, width, laneHeight);
+	plotChanges(ctx, score, width, laneHeight);
 }

@@ -38,6 +38,7 @@ test('the recorded trace scrubs and plays without loading model weights', async 
 	await page.goto('/');
 	const timeline = page.getByRole('slider', { name: 'Example trace position' });
 	await expect(timeline).toBeEnabled();
+	await page.getByText('Session details', { exact: true }).click();
 	await timeline.focus();
 	await timeline.press('Home');
 	await expect(timeline).toHaveValue('1');
@@ -48,8 +49,8 @@ test('the recorded trace scrubs and plays without loading model weights', async 
 	expect(await page.locator('audio').evaluate((audio: HTMLAudioElement) => audio.played.start(0))).toBe(0);
 	await page.getByRole('button', { name: 'Go to “What is your name?”' }).click();
 	await expect(page.locator('.frame-data dd.token')).toHaveText('What');
-	await page.getByRole('button', { name: 'Hidden state' }).click();
-	await expect(page.getByRole('button', { name: 'Hidden state' })).toHaveAttribute('aria-pressed', 'true');
+	await page.getByRole('button', { name: 'State change', exact: true }).click();
+	await expect(page.getByRole('button', { name: 'State change', exact: true })).toHaveAttribute('aria-pressed', 'true');
 	expect(weights).toEqual([]);
 });
 
@@ -93,6 +94,20 @@ test('untouched example plays from the greeting and resumes at its paused positi
 	await expect(audio).not.toHaveAttribute('data-repositioned', 'true');
 });
 
+test('the example connects a measured hidden-state change with the audible voice at that instant', async ({ page }) => {
+	await page.goto('/');
+	const largest = page.getByRole('button', { name: /Largest shift/ });
+	await expect(largest).toContainText('85.5%');
+	await expect(largest).toContainText(/both quiet/i);
+	await page.getByRole('button', { name: /Peak during Haru’s voice/ }).click();
+	await expect(page.getByRole('slider', { name: 'Example trace position' })).toHaveValue('64');
+	const readout = page.locator('.score-readout output');
+	await expect(readout).toContainText('77.9%');
+	await expect(readout).toContainText('Group 7');
+	await expect(readout).toContainText('Can you hear me?');
+	await expect(page.getByRole('button', { name: 'Unpin score reading' })).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('the score keeps all three lanes while inspecting raw values on a shared clock', async ({ page }) => {
 	await page.addInitScript(() => {
 		// eslint-disable-next-line @typescript-eslint/unbound-method -- the wrapper forwards the original canvas context with apply.
@@ -114,7 +129,7 @@ test('the score keeps all three lanes while inspecting raw values on a shared cl
 	const paints = await canvas.getAttribute('data-paint-pass');
 	expect(Number(paints)).toBeGreaterThan(0);
 	const readout = page.locator('.score-readout output');
-	for (const name of ['Microphone', 'Hidden state', 'Voice']) {
+	for (const name of ['Microphone', 'State change', 'Voice']) {
 		const button = legend.getByRole('button', { name, exact: true });
 		await button.click();
 		await expect(button).toHaveAttribute('aria-pressed', 'true');
