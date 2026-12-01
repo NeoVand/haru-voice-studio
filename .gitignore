@@ -1,0 +1,34 @@
+node_modules
+
+# Output
+.output
+.vercel
+.netlify
+.wrangler
+.cloudflare
+/.svelte-kit
+/.svelte-kit-pages
+/build
+/build-pages
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Env
+.env
+.env.*
+!.env.example
+!.env.test
+
+# Vite
+vite.config.js.timestamp-*
+vite.config.ts.timestamp-*
+# Playwright
+test-results
+
+# Browser-ready weights, graphs, and tokenizer are published on the model Hub.
+/static/models/haru-4b/
+/scripts/__pycache__/
+/.ruff_cache/
+/.claude/

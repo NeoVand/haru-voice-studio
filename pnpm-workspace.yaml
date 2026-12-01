@@ -1,0 +1,5 @@
+engineStrict: true
+allowBuilds:
+  esbuild: true
+  onnxruntime-node: false
+  protobufjs: false
