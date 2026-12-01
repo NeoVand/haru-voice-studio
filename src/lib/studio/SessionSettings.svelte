@@ -78,6 +78,15 @@
 					<div class="line"></div>
 					<label><span class="range-label">Voice guidance <output>{settings.guidanceScale.toFixed(2)}</output></span><input type="range" min="1" max="2" step=".05" bind:value={settings.guidanceScale} /><small>Adjust how strongly the reference guides Haru’s speech.</small></label>
 					<label>Reference duration limit (seconds)<input type="number" min="3" max="180" step="1" bind:value={settings.referenceSeconds} /></label>
+					{#if import.meta.env.VITE_HARU_MODEL_BASE_URL}
+						<div class="codec-choice">
+							<label class="toggle">
+								<span>Use experimental 4-bit speech codec</span>
+								<input type="checkbox" bind:checked={settings.compactCodec} aria-describedby="codec-hint" />
+							</label>
+							<small id="codec-hint">5.44 GB first download. Tested on one short English conversation. Haru’s replies and voice may change.</small>
+						</div>
+					{/if}
 				{:else}
 					<label><span class="range-label">Temperature <output>{settings.temperature.toFixed(2)}</output></span><input type="range" min="0" max="10" step=".01" bind:value={settings.temperature} /><small>Higher values make the generated text more varied.</small></label>
 					<label><span class="range-label">Top P <output>{settings.topP.toFixed(2)}</output></span><input type="range" min="0" max="1" step=".01" bind:value={settings.topP} /></label>
@@ -132,7 +141,7 @@
 	textarea { resize: vertical; min-height: 55px; }
 	input:disabled, button:disabled { opacity: .5; }
 	.two { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; }
-	.number-field small { display: block; margin-top: 6px; }
+	.number-field small, .codec-choice small { display: block; margin-top: 6px; }
 	.fields small { font-weight: 420; color: var(--muted); font-size: 12px; line-height: 1.5; }
 	.range-label { display: flex; justify-content: space-between; align-items: center; }
 	output { color: var(--accent); font-size: 12px; font-variant-numeric: tabular-nums; }

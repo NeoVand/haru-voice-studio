@@ -10,6 +10,9 @@
 	"include": [
 		"src",
 		"scripts/compare_models.ts",
+		"scripts/export_teacher.ts",
+		"scripts/teacher-worker.ts",
+		"scripts/restore-codec-pack.ts",
 		"scripts/verify-session.ts",
 		"vite.config.ts",
 		"eslint.config.js",

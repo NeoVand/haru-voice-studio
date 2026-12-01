@@ -312,7 +312,7 @@ class Conversation {
 	}
 }
 
-async function load(root: string) {
+async function load(root: string, compactCodec: boolean) {
 	report('Checking WebGPU');
 	const gpu = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
 	if (!gpu)
@@ -325,7 +325,7 @@ async function load(root: string) {
 	env.useWasmCache = false;
 	env.localModelPath = root;
 	const source = import.meta.env.VITE_HARU_MODEL_BASE_URL as string | undefined;
-	if (source) env.fetch = await hostedModelFetch(root + MODEL + '/', source, report);
+	if (source) env.fetch = await hostedModelFetch(root + MODEL + '/', source, report, undefined, compactCodec);
 	const wasm = env.backends.onnx.wasm;
 	if (wasm) {
 		wasm.numThreads = 1;
@@ -411,7 +411,7 @@ self.onmessage = async ({ data }: MessageEvent<EngineRequest>) => {
 		let frame: HaruFrame;
 		if (data.kind === 'start') {
 			if (conversation) throw new Error('This conversation has already started.');
-			loaded ??= await load(data.modelRoot);
+			loaded ??= await load(data.modelRoot, data.settings.compactCodec);
 			const { models, tokenizer, audio, supportsSilence } = loaded;
 			conversation = new Conversation(models, tokenizer, audio, data.settings, supportsSilence ? new EncoderSilence() : null);
 			frame = await conversation.start(data.reference);

@@ -22,6 +22,7 @@ export type EngineReply =
 /** The worker owns model weights and a single active conversation. */
 export class HaruEngine {
 	private worker: Worker | null = null;
+	private compactCodec = false;
 	private pending: { resolve: (value: HaruFrame) => void; reject: (reason: Error) => void } | null =
 		null;
 	private lastFrame?: Promise<HaruFrame>;
@@ -29,7 +30,12 @@ export class HaruEngine {
 	constructor(private progress: (message: string, fraction: number | null) => void) {}
 
 	start(settings: HaruSettings, reference?: Float32Array) {
-		if (!this.worker) this.open();
+		const compactCodec = Boolean(import.meta.env.VITE_HARU_MODEL_BASE_URL && settings.compactCodec);
+		if (this.worker && !this.pending && this.compactCodec !== compactCodec) this.dispose();
+		if (!this.worker) {
+			this.open();
+			this.compactCodec = compactCodec;
+		}
 		return this.request({
 			kind: 'start',
 			settings: { ...settings },

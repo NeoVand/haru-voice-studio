@@ -413,8 +413,15 @@
 						{actionLabel}
 					</button>
 					<span class="call-note">
-						{#if busy || live}{sessionLabel} · {clock}{:else if ended}Session ended · {clock}{:else}7.1 GB
-							first download{/if}
+						{#if busy || live}
+							{sessionLabel} · {clock}
+						{:else if ended}
+							Session ended · {clock}
+						{:else if import.meta.env.VITE_HARU_MODEL_BASE_URL}
+							{settings.compactCodec ? '5.44' : '6.03'} GB first download
+						{:else}
+							Local model
+						{/if}
 					</span>
 				</div>
 				<div class="playback-group">

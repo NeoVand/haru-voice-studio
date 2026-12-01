@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, type BrowserContext } from 'playwright';
 import { createServer } from 'vite';
+import transport from '../src/lib/haru/packed-model.json' with { type: 'json' };
 
 interface PlayedFrame {
 	samples: number;
@@ -115,6 +116,7 @@ const frameLimit = Number(args.find((value) => value.startsWith('--frames='))?.s
 assert.ok(Number.isInteger(frameLimit) && frameLimit >= 3 && frameLimit <= 27000, 'Use --frames=3 to --frames=27000.');
 const micFile = args.find((value) => value.startsWith('--mic='))?.slice(6);
 const hosted = process.argv.includes('--hosted');
+const compareCodec = hosted && args.includes('--compare-codec');
 const server = appUrl ? null : await createServer({
 	server: { host: '127.0.0.1', port: 0, hmr: false, watch: null }
 });
@@ -140,8 +142,11 @@ try {
 		if (message.type() === 'error') console.error(message.text());
 	});
 	let checkCachedWeights = false;
+	let codecSwitch = false;
+	const codecRequests = new Set<string>();
 	const externalRequests: string[] = [];
 	const fetchedWeights = new Set<string>();
+	const packedRequests = new Set<string>();
 	await context.route('**/*', async (route) => {
 		const request = route.request();
 		const target = new URL(request.url());
@@ -152,8 +157,14 @@ try {
 			&& /^\/mohsenvand\/Haru-4B-ONNX\/resolve\/[0-9a-f]{40}\//.test(target.pathname);
 		const cdn = target.protocol === 'https:' && target.hostname.endsWith('.hf.co');
 		const weight = mirror && target.pathname.includes('.onnx_data');
+		if (codecSwitch && weight && !target.pathname.endsWith('.hcq4')) {
+			externalRequests.push('Unexpected weight on codec switch ' + target.pathname);
+			return route.abort();
+		}
 		if (hosted && ['GET', 'HEAD', 'OPTIONS'].includes(request.method()) && (mirror || cdn) && !(weight && checkCachedWeights)) {
-			if (weight) fetchedWeights.add(target.pathname);
+			if (mirror && target.pathname.endsWith('.hcq4')) codecRequests.add(target.pathname.split('/').at(-1)!);
+			else if (weight) fetchedWeights.add(target.pathname);
+			if (mirror && target.pathname.endsWith('.hgz')) packedRequests.add(target.pathname.split('/').slice(5).join('/'));
 			return route.continue();
 		}
 		externalRequests.push(request.method() + ' ' + target.origin + target.pathname);
@@ -177,9 +188,17 @@ try {
 	const sessions = ['fresh'];
 	if (args.includes('--restart')) sessions.push('warm');
 	if (hosted) sessions.push('cached');
+	if (compareCodec) sessions.push('compact', 'compact-cached', 'original-again');
 	for (const mode of sessions) {
-		checkCachedWeights = mode !== 'fresh';
-		if (mode === 'cached') await page.reload({ waitUntil: 'networkidle' });
+		codecSwitch = mode === 'compact';
+		checkCachedWeights = mode !== 'fresh' && !codecSwitch;
+		if (mode === 'compact' || mode === 'original-again') {
+			await page.getByRole('button', { name: 'Settings', exact: true }).click();
+			await dialog.getByRole('button', { name: 'Voice', exact: true }).click();
+			await dialog.getByRole('checkbox', { name: /4-bit speech codec/i }).setChecked(codecSwitch);
+			await dialog.getByRole('button', { name: 'Save settings' }).click();
+		}
+		if (mode === 'cached' || mode === 'compact-cached') await page.reload({ waitUntil: 'networkidle' });
 		const started = await page.evaluate(() => {
 			window.haruPlayback = [];
 			return performance.now();
@@ -220,9 +239,14 @@ try {
 		}, null, 2));
 		await page.getByRole('button', { name: 'Close transcript' }).click();
 	}
+	if (compareCodec) {
+		assert.deepEqual(codecRequests, new Set(['encoder.onnx_data.hcq4', 'decoder.onnx_data.hcq4']));
+	}
 	if (hosted) {
 		assert.equal(fetchedWeights.size, 14, 'Expected fourteen distinct weight downloads with a shared vocabulary table.');
-		assert.ok(![...fetchedWeights].some((path) => path.endsWith('/embed.onnx_data')), 'The tied vocabulary table was fetched twice.');
+		assert.deepEqual(packedRequests, new Set(Object.values(transport.files).map((file) => file.file)),
+			'The public app should fetch the complete packed transport.');
+		assert.ok(![...fetchedWeights].some((path) => path.includes('/embed.onnx_data.hgz')), 'The tied vocabulary table was fetched twice.');
 	}
 } finally {
 	await context?.close();

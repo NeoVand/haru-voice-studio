@@ -14,6 +14,7 @@ export function defaultSettings() {
 		relationship: '',
 		situation: '',
 		speakFirst: false,
+		compactCodec: false,
 		guidanceScale: 1.5,
 		temperature: 0.7,
 		topK: 25,
@@ -68,7 +69,7 @@ export function normalizeSettings(input: unknown): HaruSettings {
 	if (data.backchannel === '' || data.backchannel === 'low' || data.backchannel === 'mid' || data.backchannel === 'high') {
 		result.backchannel = data.backchannel;
 	}
-	for (const field of ['dryEnabled', 'speakFirst'] as const) {
+	for (const field of ['dryEnabled', 'speakFirst', 'compactCodec'] as const) {
 		if (typeof data[field] === 'boolean') result[field] = data[field];
 	}
 

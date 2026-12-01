@@ -1,6 +1,6 @@
 # Haru Voice Studio
 
-[Open Haru](https://neovand.github.io/haru-voice-studio/) and select **Start session**. The first session downloads about **7.1 GB** from Hugging Face when browser storage is available. The browser caches the model and shares its vocabulary table across two model graphs. Browsers without persistent storage can stream the full 7.8 GB export. Clearing site data or using a private window can require another download. [Browser model files](https://huggingface.co/mohsenvand/Haru-4B-ONNX/tree/bcd91dc1834d42f16ae454723e84baf6004c8deb)
+[Open Haru](https://neovand.github.io/haru-voice-studio/) and select **Start session**. A fresh installation downloads **6.03 GB** from Hugging Face and caches 7.12 GB of model files in browser storage. The default restores the original model weights exactly. Under **Settings → Voice**, the experimental **4-bit speech codec** reduces the first download to **5.44 GB**. Switching from the original to the experimental codec downloads only its two replacement shards, totaling **398 MB**, when the shared files are cached. The experimental codec can change Haru’s reply and voice. Clearing site data removes the cache. A browser without persistent storage can stream the model again on each visit and may fetch the tied vocabulary twice. [Published model downloads](https://huggingface.co/mohsenvand/Haru-4B-ONNX/tree/62b6995ce4d24695129077d7f3177fd2f59237bf/transport)
 
 Haru-4B listens and speaks in your browser using SvelteKit, Transformers.js and WebGPU. Microphone audio, reference clips and generated speech stay on your device. Use a browser with hardware acceleration and a WebGPU adapter that supports `shader-f16`. The GPU needs memory for the model weights and working state. Headphones help keep Haru's voice out of the microphone.
 
@@ -20,7 +20,7 @@ To reproduce the conversion from the original checkpoint, run `bash scripts/prep
 
 ## Deploy to GitHub Pages
 
-The Pages workflow publishes each push to `main`. A fork can use the same workflow after enabling **Settings → Pages → Build and deployment → Source → GitHub Actions**. The workflow reads the site's project path from GitHub and packages the static app. Model downloads use the immutable Hugging Face revision in [scripts/model-source.sh](scripts/model-source.sh).
+The Pages workflow publishes each push to `main`. A fork can use the same workflow after enabling **Settings → Pages → Build and deployment → Source → GitHub Actions**. The workflow reads the site's project path from GitHub and packages the static app. The original model revision is pinned in [scripts/model-source.sh](scripts/model-source.sh). The worker pins its compressed download revision separately so browsers can reuse the original cache. [Transport catalog](src/lib/haru/packed-model.ts)
 
 Run `pnpm build:pages` to produce the Pages artifact in `build-pages/`. For a custom project path, set `HARU_PAGES_BASE=/your-repository` when building. The development server and the ordinary `pnpm build` continue to use locally prepared model files.
 
@@ -37,7 +37,7 @@ Select **Play example** to hear and inspect a 16-second recording before downloa
 
 Click a phrase to seek to its onset. Scrub the ruler to hear or inspect a different moment, or pin a point for its time and measured value. The score uses Canvas 2D. Moving the playhead updates the overlay and reuses the chart bitmap. Inference runs on WebGPU. Live microphone audio, generated speech, and model telemetry stay on the device.
 
-The [compression experiments](experiments/haru-compression.md) include a real ternary MLP export, a codec-only Q4 simulation with paired speech samples, a lossless transfer benchmark, and a size budget for a distilled model below 1 GB.
+A complete **998 MB** mixed one-bit/two-bit checkpoint ran in hardware Chromium. It produced incoherent text and severely clipped audio on a fixed voice replay. The compression experiments include its packer, a tested four-bit speech codec, and the results of separately quantizing the speech head. [Compression measurements](experiments/haru-compression.md) · [998 MB replay and reproduction](experiments/one-gb-prototype.md) · [Teacher targets for distillation](experiments/distillation-pilot.md)
 
 ## Runtime
 
@@ -73,6 +73,6 @@ node scripts/verify-session.ts http://localhost:4173
 
 For a sustained playback check, add `--frames=140` and optionally `--mic=/absolute/path/to/mono-48khz.wav`. The report counts gaps over 5 ms between adjacent audible blocks and reports warm frame-arrival intervals.
 
-To verify the live deployment, run `node scripts/verify-session.ts https://neovand.github.io/haru-voice-studio/ --hosted`. This downloads the model into a temporary browser profile, checks generated speech and timestamped text, then reloads and runs a second session with weight downloads blocked. Add `--restart` to also measure a new conversation started immediately in the same tab. The report includes the time from starting a session to its first generated audio frame.
+To verify the live deployment, run `node scripts/verify-session.ts https://neovand.github.io/haru-voice-studio/ --hosted`. This downloads the model into a temporary browser profile, checks generated speech and timestamped text, then reloads and runs a second session with weight downloads blocked. Add `--compare-codec` to switch to the experimental speech codec, reload it from cache, and switch back to the original. Add `--restart` to also measure a new conversation started immediately in the same tab. The report includes the time from starting a session to its first generated audio frame.
 
 Model, font, and third-party license details are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
