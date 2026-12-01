@@ -117,6 +117,8 @@ assert.ok(Number.isInteger(frameLimit) && frameLimit >= 3 && frameLimit <= 27000
 const micFile = args.find((value) => value.startsWith('--mic='))?.slice(6);
 const hosted = process.argv.includes('--hosted');
 const compareCodec = hosted && args.includes('--compare-codec');
+const compact = args.includes('--compact');
+assert.ok(!compact || (hosted && !compareCodec), 'Use --compact with --hosted to time a fresh 4-bit codec installation.');
 const server = appUrl ? null : await createServer({
 	server: { host: '127.0.0.1', port: 0, hmr: false, watch: null }
 });
@@ -181,6 +183,10 @@ try {
 	await page.getByRole('button', { name: 'Settings', exact: true }).click();
 	const dialog = page.getByRole('dialog');
 	await dialog.getByRole('checkbox', { name: /speak first/i }).check();
+	if (compact) {
+		await dialog.getByRole('button', { name: 'Voice', exact: true }).click();
+		await dialog.getByRole('checkbox', { name: /4-bit speech codec/i }).check();
+	}
 	await dialog.getByRole('button', { name: 'Generation' }).click();
 	await dialog.getByLabel('Session frame limit').fill(String(frameLimit));
 	await dialog.getByLabel('Random seed').fill('123');
@@ -233,18 +239,22 @@ try {
 			frames: frameLimit,
 			transcript,
 			mode,
+			compactCodec: compact || mode === 'compact' || mode === 'compact-cached',
 			startToFirstFrameMs: Math.round(frames[0].pageTime - started),
 			cached: checkCachedWeights,
 			...measurePlayback(frames)
 		}, null, 2));
 		await page.getByRole('button', { name: 'Close transcript' }).click();
 	}
-	if (compareCodec) {
+	if (compareCodec || compact) {
 		assert.deepEqual(codecRequests, new Set(['encoder.onnx_data.hcq4', 'decoder.onnx_data.hcq4']));
 	}
 	if (hosted) {
-		assert.equal(fetchedWeights.size, 14, 'Expected fourteen distinct weight downloads with a shared vocabulary table.');
-		assert.deepEqual(packedRequests, new Set(Object.values(transport.files).map((file) => file.file)),
+		assert.equal(fetchedWeights.size, compact ? 12 : 14, 'Unexpected number of original weight shards.');
+		const expected = Object.entries(transport.files)
+			.filter(([name]) => !compact || !['onnx/encoder.onnx_data', 'onnx/decoder.onnx_data'].includes(name))
+			.map(([, file]) => file.file);
+		assert.deepEqual(packedRequests, new Set(expected),
 			'The public app should fetch the complete packed transport.');
 		assert.ok(![...fetchedWeights].some((path) => path.includes('/embed.onnx_data.hgz')), 'The tied vocabulary table was fetched twice.');
 	}

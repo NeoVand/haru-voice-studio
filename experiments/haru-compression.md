@@ -12,6 +12,20 @@ The production browser worker starts three downloads at a time, prioritizing the
 
 For a controlled transfer test, six 4 MiB ranges from Hugging Face took 12.70 and 11.10 seconds sequentially, and 5.33 and 5.34 seconds at concurrency three. That measures 24 MiB on one connection. A nine-file Chromium fixture with paced responses fell from 1.50–1.51 seconds to 0.51 seconds. Both versions served a second load from local storage. Cold startup also includes cache writes, GPU preparation and the first inference step.
 
+### Public site startup on Apple M4
+
+Chromium 159 on the same 32 GB Apple M4 ran the public Pages site with the same test microphone recording, seed, and six-frame session limit. Each cold run used a fresh browser profile. The clock starts on **Start session** and stops when the first generated audio frame reaches the player. It includes Hugging Face transfers, cache writes, GPU setup, and initial inference. Each table entry is a single observation on this connection.
+
+| Public configuration | First session | Reload from browser storage |
+| --- | ---: | ---: |
+| Previous uncompressed release | 165.98 s | 5.68 s |
+| Original weights, parallel lossless downloads | 72.96 s | 4.65 s |
+| Experimental 4-bit speech codec | 66.47 s | 5.19 s |
+
+Switching an existing installation to the 4-bit codec took 9.52 seconds and downloaded just the two experimental shards. Switching back reached the first frame in 4.90 seconds with weight requests blocked. All sessions generated finite PCM and timestamped text. [Previous revision](https://github.com/NeoVand/haru-voice-studio/commit/86aaff45af83776b160367554e3b4eb9b5d3cb6f) · [Compressed revision](https://github.com/NeoVand/haru-voice-studio/commit/fc22957452fbd5580f075b757c47ecd3b230a94e)
+
+### Lossless transport format
+
 The lossless production format uses gzip and splits each 4 MiB block of audio weights into even and odd byte positions before compression. The browser interleaves those bytes and verifies each reconstructed block before committing a shard. The 18 payloads include the weight shards, three larger graph files and the tokenizer. The remaining small files are fetched directly. The packer uses the Python standard library (Python 3.11+). [Packer](../scripts/pack_lossless_transport.py) · [Decoder](../src/lib/haru/packed-model.ts)
 
 ```sh
